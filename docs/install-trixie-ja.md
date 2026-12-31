@@ -33,7 +33,7 @@ Komplete Audio 6 など、使用する USB オーディオ機器を接続して�
 sh install.sh
 ```
 
-統合インストーラは Trixie と ARM64 を確認し、ALSA ツール、JACK、PipeWire、WirePlumber、Bluetooth 用 SPA、LV2 開発・検査ツールを導入します。Carla が未導入の場合は KXStudio リポジトリを追加し、候補を確認して Carla を導入します。PiPedal の公式 ARM64 リリース `.deb` は `/tmp` に置いてインストールします。PiPedal パッケージには ToobAmp LV2 プラグインが含まれます。
+統合インストーラは Trixie と ARM64 を確認し、ALSA ツール、JACK とポート確認ツール、PipeWire、WirePlumber、Bluetooth 用 SPA、LV2 開発・検査ツールを導入します。Carla が未導入の場合は KXStudio リポジトリを追加し、候補を確認して Carla を導入します。PiPedal の公式 ARM64 リリース `.deb` は `/tmp` に置いてインストールします。PiPedal パッケージには ToobAmp LV2 プラグインが含まれます。
 
 パッケージ導入中に jackd2 から「リアルタイム実行優先度を有効にしますか？」と聞かれたら **はい** を選びます。AIFPB は JACK をリアルタイムモードで起動します。この設定は `audio` グループにリアルタイム優先度とメモリロックを許可します。実行ユーザが `audio` グループに入っているか確認してください。
 
