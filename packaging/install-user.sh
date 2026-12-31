@@ -54,8 +54,24 @@ sudo apt-get install -y carla
 # Resolve the current ARM64 release asset from the upstream GitHub release API.
 pipedal_url=$(python3 -c 'import json,urllib.request; d=json.load(urllib.request.urlopen("https://api.github.com/repos/rerdavies/pipedal/releases/latest",timeout=30)); a=[x["browser_download_url"] for x in d.get("assets",[]) if x["name"].endswith("_arm64.deb")]; print(a[0] if a else "")')
 if [ -z "$pipedal_url" ]; then echo "PiPedal の公式 ARM64 パッケージが見つかりません。" >&2; exit 1; fi
-pipedal_deb="$install_tmp/$(basename "$pipedal_url")"
-wget -O "$pipedal_deb" "$pipedal_url"
+pipedal_deb="/tmp/$(basename "$pipedal_url")"
+pipedal_package_is_valid() {
+    [ -f "$1" ] &&
+        [ "$(dpkg-deb --field "$1" Package 2>/dev/null || true)" = pipedal ] &&
+        [ "$(dpkg-deb --field "$1" Architecture 2>/dev/null || true)" = arm64
+}
+if pipedal_package_is_valid "$pipedal_deb"; then
+    echo "PiPedal パッケージは取得済みのため再利用します: $pipedal_deb"
+else
+    pipedal_download="$install_tmp/$(basename "$pipedal_url")"
+    echo "PiPedal ARM64 パッケージを取得します。時間がかかる場合があります。"
+    wget --tries=3 --timeout=30 --waitretry=3 -O "$pipedal_download" "$pipedal_url"
+    if ! pipedal_package_is_valid "$pipedal_download"; then
+        echo "取得したファイルが有効な PiPedal ARM64 パッケージではありません。" >&2
+        exit 1
+    fi
+    install -m 0644 "$pipedal_download" "$pipedal_deb"
+fi
 sudo apt-get install -y "$pipedal_deb"
 
 for uri in \
