@@ -74,6 +74,14 @@ done
 
 sudo install -d -m 0755 "$lib_dir" "$share_dir"
 mkdir -p "$config_dir" "$unit_dir"
+factory_cab_ir=/usr/lib/lv2/ToobAmp.lv2/impulseFiles/CabIR/'Modern UK 001.wav'
+cab_ir_dir="$user_home/Carla/TooB Cab IR"
+if [ -f "$factory_cab_ir" ]; then
+    mkdir -p "$cab_ir_dir"
+    if [ ! -e "$cab_ir_dir/Modern UK 001.wav" ] && [ ! -L "$cab_ir_dir/Modern UK 001.wav" ]; then
+        ln -s "$factory_cab_ir" "$cab_ir_dir/Modern UK 001.wav"
+    fi
+fi
 for name in board.py start.py display.py; do
     sudo install -m 0644 "$repo_dir/src/aif_pedalboard/$name" "$lib_dir/$name"
 done

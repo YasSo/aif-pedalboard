@@ -74,7 +74,7 @@ AIFPB_ASSET_DIR=/var/lib/aif-pedalboard/assets
 
 `K6` is the actual ALSA card ID. For another interface, set `AIFPB_ALSA_DEVICE` and `AIFPB_ALSA_CARD_ID` to the ID shown in `/proc/asound/cards`.
 
-The installer checks the ToobAmp LV2 plugin URIs included with PiPedal. The project uses `ZynAlienWah` as a Carla internal plugin; whether the KXStudio Carla package provides it still needs confirmation on a clean RP4B Trixie system. Put NAM models, Cab IRs, and reverb IRs under `/var/lib/aif-pedalboard/assets/`.
+The installer checks the ToobAmp LV2 plugin URIs included with PiPedal. The default project uses the ToobAmp factory Cab IR `Modern UK 001.wav`, which the installer makes available to AIFPB. NAM model files are not included; place a `.nam` file under `/var/lib/aif-pedalboard/assets/NeuralAmpModels/` and select it in the Web UI preset settings. Additional Cab IRs and reverb IRs can be placed under `/var/lib/aif-pedalboard/assets/CabIR/` and `/var/lib/aif-pedalboard/assets/ReverbImpulseFiles/`, respectively. The project uses `ZynAlienWah` as a Carla internal plugin; whether the KXStudio Carla package provides it still needs confirmation on a clean RP4B Trixie system.
 
 ## Services and Web UI
 
