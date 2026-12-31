@@ -34,9 +34,14 @@ sudo apt-get install -y --no-install-recommends \
     alsa-utils jackd2 libjack-jackd2-dev liblilv-0-0 lilv-utils lv2-dev \
     pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth
 
-wget -O "$install_tmp/kxstudio-repos.deb" \
-    'https://launchpad.net/~kxstudio-debian/+archive/kxstudio/+files/kxstudio-repos_11.2.0_all.deb'
-sudo apt-get install -y "$install_tmp/kxstudio-repos.deb"
+kxstudio_deb="$install_tmp/kxstudio-repos.deb"
+kxstudio_pool_url='https://ppa.launchpad.net/kxstudio-debian/kxstudio/ubuntu/pool/main/k/kxstudio-repos/kxstudio-repos_11.2.0_all.deb'
+if ! wget --tries=3 --timeout=30 --waitretry=3 -O "$kxstudio_deb" "$kxstudio_pool_url"; then
+    echo "KXStudio の配布先から取得できませんでした。公式 URL を再試行します。" >&2
+    wget --tries=3 --timeout=30 --waitretry=3 -O "$kxstudio_deb" \
+        'https://launchpad.net/~kxstudio-debian/+archive/kxstudio/+files/kxstudio-repos_11.2.0_all.deb'
+fi
+sudo apt-get install -y "$kxstudio_deb"
 sudo apt-get update
 carla_policy=$(LC_ALL=C apt-cache policy carla)
 printf '%s\n' "$carla_policy"
