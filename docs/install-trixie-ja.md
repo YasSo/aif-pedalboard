@@ -85,6 +85,16 @@ systemctl --user status aif-pedalboard-loop-dsp aif-pedalboard-midi aif-pedalboa
 
 Web UI は `http://<Pi の hostname>.local:8080/` または Pi の IP アドレスで開きます。ブラウザ端末と Pi が同じ LAN に接続されている必要があります。PiPedal の Web UI は `http://<Pi の hostname>.local/` で確認できます。Wi-Fi AP モードは将来の機能で、この手順では設定されません。
 
+Web UI の操作は [Web UI 操作マニュアル](web-ui-ja.md) を参照してください。
+
+本体ディスプレイのTUIで `q` を押すと表示プログラムが終了し、画面が空白になります。SSHから再表示するには次を実行します。
+
+```sh
+sudo systemctl start "aif-pedalboard-display@$(id -un).service"
+```
+
+ログイン端末に戻す場合は `sudo systemctl start getty@tty1.service` を実行します。音声とWeb UIのサービスは終了しません。
+
 ## OverlayFS
 
 `install.sh` は OverlayFS を設定しません。音声入出力、Web UI、MIDI、Bluetooth の確認後に、必要なら Raspberry Pi OS の設定ツールで有効にします。

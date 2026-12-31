@@ -14,6 +14,8 @@ This repository is under active development. Setup automation and support for co
 
 For Raspberry Pi OS Trixie setup, cloning the repository, and running the integrated installer, see the [Trixie installation guide](docs/install-trixie.md).
 
+For the control page, see the [Web UI user guide](docs/web-ui.md).
+
 ```sh
 git clone --branch main https://github.com/YasSo/aif-pedalboard.git
 cd ~/aif-pedalboard

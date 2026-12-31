@@ -1,0 +1,63 @@
+# Web UI User Guide
+
+The AIF Pedalboard Web UI lets you select presets, operate effects, and configure the audio loops. Open `http://<Pi hostname>.local:8080/` or the Pi's IP address from a browser on the same LAN.
+
+## Reading the screen
+
+The status at the top shows `ONLINE` when a preset is active. `WAITING` means the UI has not received preset state yet, such as during startup. If it stays on `WAITING`, check the JACK and Carla services.
+
+The board shows the signal path from inputs through effects to the outputs. The preset list is on the right; on narrow screens, open it with `☰ Presets`. The active preset is highlighted.
+
+## Selecting a preset
+
+Select a preset by name from the list. Each preset shows the input mode:
+
+- `EFFECT`: send the signal through the effect chain.
+- `BYPASS`: route the signal to the output without the effect chain.
+- `MUTE`: mute the input.
+
+When both inputs are set to `EFFECT`, they feed the same effect chain.
+
+## Operating effects
+
+Press an effect card to toggle it on or off. Press its gear button to open its settings. When the effect is available, settings can be auditioned on the active preset. `Bypass for comparison` temporarily bypasses the effect for A/B comparison.
+
+Use `Model` and `Cab IR` to select the NAM model and cabinet impulse response. The NAM folder list filters the model choices. Copy NAM files to `/var/lib/aif-pedalboard/assets/NeuralAmpModels/`, additional Cab IR files to `/var/lib/aif-pedalboard/assets/CabIR/`, and reverb IR files to `/var/lib/aif-pedalboard/assets/ReverbImpulseFiles/` before selecting them. The Web UI does not upload files. The installer makes the ToobAmp factory `Modern UK 001.wav` IR available.
+
+The gear button on a loop card configures CH3 or CH4:
+
+- `Insert`: send audio out and use the signal returned to the input.
+- `Parallel Mix`: blend the original signal with the RETURN signal. 0% is original only; 100% is RETURN only.
+- `Send + Thru`: send audio out while passing the original signal onward.
+- `Invert return phase`: invert the RETURN signal's phase. This option is unavailable in `Send + Thru` mode.
+
+## Editing and saving presets
+
+Press the gear button at the top of the board to open the editor. Choose a source preset with `Copy from`, then set the preset number and name, input modes, model, Cab IR, FX1–FX3, effect order, and each effect's on/off state. Use `← Next` and `Previous →` on the effect cards to change their order. FX3 stays last.
+
+While editing the active preset, supported changes can be auditioned immediately. `Back` restores the previous sound and exits without saving. `Save and apply` saves and applies the changes. Saving to another number creates a copy; selecting a number already in use asks before overwriting it.
+
+In an effect settings dialog, adjust parameters with sliders or number fields. The ↺ button resets an item to its default. Supported effects also let you save named pedal settings, load them later, or delete them.
+
+## Preloading presets
+
+Open `Preload presets` to choose which presets load at startup. Check the presets you want, then use ↑/↓ to set priority. Up to twelve distinct NAM models and twelve distinct Cab IRs can be preloaded. Loaded presets show `Loaded`.
+
+- `Save only` saves the priority list. It takes effect at the next Carla start or reload.
+- `Save and reload` saves the list and reloads Carla. Audio stops for a few seconds during the reload.
+
+## TUI and the local display
+
+Pressing `q` in the on-device TUI exits only the display program and leaves tty1 blank. To show it again over SSH, run:
+
+```sh
+sudo systemctl start "aif-pedalboard-display@$(id -un).service"
+```
+
+To return tty1 to a login prompt, run:
+
+```sh
+sudo systemctl start getty@tty1.service
+```
+
+The audio and Web UI services keep running after the TUI exits.
