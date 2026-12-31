@@ -12,7 +12,7 @@ AIF Pedalboard（AIFPB）は、USB Audio Interface（AIF）と Raspberry Pi 上�
 
 ## 本体ディスプレイ
 
-`display.py` は 800×480 px の画面で 100 文字×30 行を表示する想定です。端末がこれより大きい場合は、100×30 セルの表示を画面中央に配置します。小さい端末では表示幅を端末に合わせます。
+`display.py` は 800×480 px の画面で使う 100 文字×30 行を基準にしています。端末が大きい場合は 100×30 セルの表示を中央に配置します。小さい端末では枠内に収まらない要素が出る場合があり、さらに簡略化した表示は今後の対応項目です。
 
 ## 今後の方針
 
@@ -36,11 +36,13 @@ sh install.sh
 
 Raspberry Pi OS Trixie の準備、リポジトリの取得、統合インストーラの実行手順は [Trixie 導入ガイド](docs/install-trixie-ja.md) にあります。
 
+AIF の初回選択、交換手順、全体設定の方向性は[オーディオ機器と全体設定](docs/audio-configuration-ja.md)を参照してください。
+
 Web UI の使い方は [Web UI 操作マニュアル](docs/web-ui-ja.md) を参照してください。
 
 標準の Carla や PiPedal への切替、SSH経由のCarla GUIについては[運用ガイド](docs/advanced-operation-ja.md)を参照してください。
 
-`packaging/install-user.sh` は Trixie 上で必要な開発・音声パッケージを apt から導入します。Carla が未導入なら KXStudio リポジトリを追加して候補を確認後に導入し、PiPedal の公式 ARM64 `.deb` は `/tmp` 経由でインストールします。その後、コードを `/usr/local/lib/aif-pedalboard/` に、設定をユーザ設定ディレクトリに配置し、user unit と表示用 system unit を有効化します。音声競合を避けるため `pipedald.service` は停止・無効化します。単体でも次のように実行できます。
+`packaging/install-user.sh` は Trixie 上で必要な開発・音声パッケージを apt から導入します。Carla が未導入なら KXStudio リポジトリを追加して候補を確認後に導入し、PiPedal の公式 ARM64 `.deb` はユーザのキャッシュに保存してインストールします。その後、コードを `/usr/local/lib/aif-pedalboard/` に、設定をユーザ設定ディレクトリに配置し、user unit と表示用 system unit を有効化します。音声競合を避けるため `pipedald.service` は停止・無効化します。単体でも次のように実行できます。
 
 ```sh
 sh packaging/install-user.sh
@@ -62,5 +64,7 @@ sh packaging/install-user.sh
 Carla プロジェクトの初期テンプレートは `/usr/local/share/aif-pedalboard/default-jack2.carxp` に配置し、実行時に編集するプロジェクトは `~/.config/aif-pedalboard/default-jack2.carxp` に配置します。別のプロジェクトを使う場合、`AIFPB_CARLA_PROJECT` を指定できます。`aif-pedalboard-carla-headless` と `aif-pedalboard-fx` はユーザ設定の `audio-interface.env` も読み込みます。`aif-pedalboard-fx` はプロジェクトファイルを変更し Carla サービスを再起動するため、変更前にプロジェクトを保存してください。
 
 音声設定だけを作成する場合は、USB オーディオ機器を接続して `aif-pedalboard-configure-audio-interface` を実行します。既定の出力先は `~/.config/aif-pedalboard/audio-interface.env` です。既存ファイルは保持されます。置き換え時は `--force` を指定し、その前に元ファイルが `.before-日時` の名前で退避されます。
+
+AIF の交換手順と、現在のチャンネル構成の制約は[オーディオ機器と全体設定](docs/audio-configuration-ja.md)を参照してください。
 
 Web UI は実行中ホストの名前、完全修飾名、`<ホスト名>.local` とローカル IP でのアクセスを受け付けます。追加の名前が必要な場合は `~/.config/aif-pedalboard/audio-interface.env` に `AIFPB_ALLOWED_HOSTS=alias.local,192.168.1.20` のようにカンマ区切りで設定できます。ブラウザからの更新 POST は同一オリジン確認を引き続き行います。

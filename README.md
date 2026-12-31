@@ -16,6 +16,8 @@ For Raspberry Pi OS Trixie setup, cloning the repository, and running the integr
 
 For the control page, see the [Web UI user guide](docs/web-ui.md).
 
+For initial AIF selection, changing an interface, and the planned global configuration options, see [Audio Interface and Global Configuration](docs/audio-configuration.md).
+
 For switching between AIFPB, Carla, and PiPedal, and for remote Carla GUI access, see the [operation guide](docs/advanced-operation.md).
 
 ```sh

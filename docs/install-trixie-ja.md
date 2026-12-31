@@ -72,7 +72,7 @@ AIFPB_RT_PRIORITY=80
 AIFPB_ASSET_DIR=/var/lib/aif-pedalboard/assets
 ```
 
-`K6` は ALSA の実カード ID です。別機器では `/proc/asound/cards` に表示される ID に合わせて `AIFPB_ALSA_DEVICE` と `AIFPB_ALSA_CARD_ID` を変更します。
+`K6` は ALSA の実カード ID です。現行インストーラは接続中の全二重カードを検出して値を作成しますが、ホットスワップやチャンネル数・ループ割り当ての設定には対応していません。導入後に AIF を交換する場合は[オーディオ機器と全体設定](audio-configuration-ja.md)の手順を参照してください。
 
 PiPedal パッケージに含まれる ToobAmp LV2 プラグインをインストーラが URI で確認します。既定プロジェクトが使う `Modern UK 001.wav` は ToobAmp 付属の Cab IR から参照できるようにします。NAM モデル本体はインストーラに含まれません。使用する `.nam` ファイルを `/var/lib/aif-pedalboard/assets/NeuralAmpModels/` に置き、Web UI のプリセット設定で選択してください。追加の Cab IR と Reverb IR はそれぞれ `/var/lib/aif-pedalboard/assets/CabIR/`、`/var/lib/aif-pedalboard/assets/ReverbImpulseFiles/` に配置できます。
 
