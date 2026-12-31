@@ -35,7 +35,7 @@ sudo apt-get install -y --no-install-recommends \
     pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth
 
 kxstudio_deb="$install_tmp/kxstudio-repos.deb"
-kxstudio_pool_url='https://ppa.launchpad.net/kxstudio-debian/kxstudio/ubuntu/pool/main/k/kxstudio-repos/kxstudio-repos_11.2.0_all.deb'
+kxstudio_pool_url='https://ppa.launchpadcontent.net/kxstudio-debian/kxstudio/ubuntu/pool/main/k/kxstudio-repos/kxstudio-repos_11.2.0_all.deb'
 if ! wget --tries=3 --timeout=30 --waitretry=3 -O "$kxstudio_deb" "$kxstudio_pool_url"; then
     echo "KXStudio の配布先から取得できませんでした。公式 URL を再試行します。" >&2
     wget --tries=3 --timeout=30 --waitretry=3 -O "$kxstudio_deb" \
