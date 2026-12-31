@@ -45,7 +45,7 @@ sudo apt-get install -y "$kxstudio_deb"
 sudo apt-get update
 carla_policy=$(LC_ALL=C apt-cache policy carla)
 printf '%s\n' "$carla_policy"
-if ! printf '%s\n' "$carla_policy" | grep -qE '^Candidate: [^ (]'; then
+if ! printf '%s\n' "$carla_policy" | grep -qE '^[[:space:]]*Candidate:[[:space:]]*[^ (]'; then
     echo "有効な APT 候補がないため Carla を導入できません。上の apt-cache policy の結果を確認してください。" >&2
     exit 1
 fi
