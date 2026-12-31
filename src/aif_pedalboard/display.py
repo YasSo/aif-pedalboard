@@ -71,11 +71,16 @@ def main(s):
     s.nodelay(True)
     screen=s
     while True:
+        screen.bkgd(' ',curses.color_pair(1))
+        screen.erase()
         screen_h,screen_w=screen.getmaxyx()
         if screen_w>=100 and screen_h>=30:
             s=curses.newwin(30,100,(screen_h-30)//2,(screen_w-100)//2)
         else:
             s=screen
+        # newwin() creates a fresh window with blocking input by default.
+        # Keep the refresh loop non-blocking so time and live state keep updating.
+        s.nodelay(True)
         h,w=s.getmaxyx()
         # The 800x480 panel visibly fits 100x30 cells. The tty may report a
         # larger virtual canvas (for example 128x48), which gets cropped.
@@ -98,6 +103,10 @@ def main(s):
         def header(y,title):
             prefix='┌─ '+title+' '; tail='─┐'
             put(y,0,prefix+'─'*max(0,width-1-len(prefix)-len(tail))+tail,bold=True)
+        def refresh():
+            screen.noutrefresh()
+            if s is not screen: s.noutrefresh()
+            curses.doupdate()
         keys=['wah','loop1','loop2','nam','cab','reverb']; titles=['FX1','LOOP 1','LOOP 2','NAM','FX2','FX3']
         enabled=p.get('enabled',{}) if isinstance(p,dict) else {}
         fx=p.get('fx',{}) if isinstance(p,dict) else {}
@@ -179,7 +188,7 @@ def main(s):
             sides(26); hline(27)
             put(28,2,'READY  ·  LIVE STATUS' if p else 'WAITING FOR PRESET STATE',bold=True); sides(28)
             hline(29,left='└',rightcap='┘')
-            s.refresh()
+            refresh()
             if s.getch() in (ord('q'),ord('Q')): break
             time.sleep(.5)
             continue
@@ -218,7 +227,7 @@ def main(s):
         put(h-3,4,'READY  ·  LIVE STATUS',reverse=True,bold=True)
         footer='└─ Q  QUIT  ·  LIVE STATUS '+'─'*max(0,width-1-len('└─ Q  QUIT  ·  LIVE STATUS ')-1)+'┘'
         put(h-1,0,footer,bold=True)
-        s.refresh()
+        refresh()
         if s.getch() in (ord('q'),ord('Q')): break
         time.sleep(.5)
 curses.wrapper(main)
