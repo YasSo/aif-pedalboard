@@ -1,0 +1,9 @@
+{
+  "presets": {
+    "0": {
+      "name": "Default",
+      "loop": false
+    }
+  },
+  "wait_ms": 50
+}

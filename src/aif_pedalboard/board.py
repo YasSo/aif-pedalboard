@@ -7,6 +7,8 @@ from threading import Lock
 os.environ["LC_ALL"]="C"
 home=Path.home()
 cfg=home/'.config/aif-pedalboard/board.json'
+config_dir=cfg.parent
+baseproject=Path(os.environ.get('AIFPB_CARLA_PROJECT',str(config_dir/'default-jack2.carxp'))).expanduser()
 pedal_presets_file=cfg.with_name('pedal-presets.json')
 runtime=Path('/run/user')/str(os.getuid())
 live=runtime/'aif-pedalboard-board.json'
@@ -71,7 +73,7 @@ fixed={'TooB Neural Amp Modeler','TooB Cab IR'}
 catalog={}
 inventory=runtime/'aif-pedalboard-plugins.json'
 def names_in_project():
-    root=ET.parse(home/'default-jack2.carxp')
+    root=ET.parse(baseproject)
     return {e.text for e in root.findall('.//Plugin/Info/Name')+root.findall('.//Plugin/Name') if e.text} | set(defaults.values())
 def ports_for(flags):
     fn=api('get_ports',c.POINTER(S),P,S,S,c.c_ulong)
@@ -258,8 +260,7 @@ def preview_loops(values):
             try:change(graph(),old)
             finally:set_loop_dsp(current)
             raise
-baseproject=home/'default-jack2.carxp'
-generated=home/'aif-pedalboard-generated.carxp'
+generated=baseproject.with_name(baseproject.stem+'-generated.carxp')
 wanted=runtime/'aif-pedalboard-wanted.json'
 ready=runtime/'aif-pedalboard-loaded.json'
 tags={'model':'http://two-play.com/plugins/toob-nam#modelFile','ir':'http://two-play.com/plugins/toob-cab-ir#impulseFile'}
@@ -940,7 +941,21 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
     def valid(self):
-        return self.headers.get('Host','') in [h+s for h in ('carla.local','localhost','127.0.0.1') for s in ('',':8080')]
+        host=self.headers.get('Host','').lower()
+        names={'localhost','localhost:8080','127.0.0.1','127.0.0.1:8080','[::1]','[::1]:8080'}
+        machine_names={socket.gethostname(),socket.getfqdn()}
+        short=socket.gethostname().split('.')[0]
+        machine_names.add(short+'.local')
+        for name in machine_names:
+            if name:
+                names.update((name.lower(),name.lower()+':8080'))
+                try:
+                    for result in socket.getaddrinfo(name,None):
+                        address=result[4][0].lower()
+                        names.update((address,address+':8080'))
+                except OSError:pass
+        names.update(x.strip().lower() for x in os.environ.get('AIFPB_ALLOWED_HOSTS','').split(',') if x.strip())
+        return host in names
     def do_GET(self):
         if not self.valid():return self.send_error(403)
         if self.path=='/':return self.reply(None)

@@ -1,0 +1,59 @@
+#!/bin/bash
+set -euo pipefail
+
+mode="${1:-}"
+cmdline="/boot/firmware/cmdline.txt"
+
+show_status() {
+    local fs current next=不明 token count=0
+    fs=$(findmnt -no FSTYPE /)
+    case "$fs" in overlay) current=ON ;; "") current=不明 ;; *) current=OFF ;; esac
+    if [[ -r "$cmdline" ]]; then
+        local -a args
+        read -r -a args < "$cmdline" || true
+        for token in "${args[@]}"; do
+            case "$token" in
+                overlayroot=tmpfs|overlayroot=tmpfs:*) next=ON ;;
+                overlayroot=disabled) next=OFF ;;
+                overlayroot=*) next=不明 ;;
+                *) continue ;;
+            esac
+            ((++count))
+        done
+    fi
+    (( count == 1 )) || next=不明
+    echo "現在のオーバーレイ  $current  (/ は $fs)"
+    echo "次回起動時の設定    $next"
+    if [[ $next == 不明 || $current == 不明 ]]; then echo "再起動の要否を判定できません。$cmdline を確認してください。"
+    elif [[ $current == "$next" ]]; then echo "設定は反映済みです。再起動は不要です。"
+    else echo "設定を反映するには再起動が必要です。"; fi
+}
+
+case "$mode" in
+    on|off) if [[ $EUID -ne 0 ]]; then exec sudo "$0" "$@"; fi ;;
+    status) show_status; exit 0 ;;
+    *) echo "使い方: $0 on|off|status" >&2; exit 2 ;;
+esac
+[[ -f "$cmdline" ]] || { echo "見つかりません: $cmdline" >&2; exit 1; }
+python3 - "$cmdline" "$mode" <<'PY'
+from pathlib import Path
+import shutil, sys
+from datetime import datetime
+path = Path(sys.argv[1]); mode = sys.argv[2]
+lines = path.read_text().splitlines()
+if len(lines) != 1: raise SystemExit("cmdline.txt が1行ではありません。変更を中止しました。")
+backup = path.with_name("cmdline.txt.before-overlay-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+with backup.open("xb") as dest, path.open("rb") as src: shutil.copyfileobj(src, dest)
+shutil.copystat(path, backup)
+tokens = [t for t in lines[0].split() if not t.startswith("overlayroot=")]
+tokens.insert(0, "overlayroot=tmpfs:recurse=0" if mode == "on" else "overlayroot=disabled")
+tmp = path.with_name("cmdline.txt.tmp"); tmp.write_text(" ".join(tokens) + "\n"); tmp.replace(path)
+print(f"設定を {mode} に変更しました。バックアップ: {backup}")
+PY
+sync
+if [[ -t 0 ]] && read -r -p "今すぐ再起動しますか？ [y/N] " answer && [[ ${answer,,} == y || ${answer,,} == yes ]]; then
+    systemctl reboot
+else
+    echo "再起動は見送りました。"
+    show_status
+fi

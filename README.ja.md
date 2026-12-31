@@ -12,12 +12,53 @@ AIF Pedalboard（AIFPB）は、USB Audio Interface（AIF）と Raspberry Pi 上�
 
 このリポジトリは開発中です。セットアップの自動化と、オーディオ機器やアセット保存先を設定可能にする作業を進めています。現在の実装は開発の初期基準であり、一般向けにそのままインストールできる段階ではありません。
 
+## 本体ディスプレイ
+
+`display.py` は 800×480 px の画面で 100 文字×30 行を表示する想定です。端末がこれより大きい場合は、100×30 セルの表示を画面中央に配置します。小さい端末では表示幅を端末に合わせます。
+
 ## 今後の方針
 
 - アプリケーションコード、DSP ソース、サービスのテンプレート、セットアップ自動化、ドキュメントをこのリポジトリで管理します。
-- ユーザープリセットや読み込んだモデル・インパルス応答は、ソースツリー外の設定可能なデータディレクトリに保存します。
+- ユーザプリセットや読み込んだモデル・インパルス応答は、ソースツリー外の設定可能なデータディレクトリに保存します。
 - オーディオデバイス、チャンネル、サンプルレート、バッファ、アセットのパスを設定可能にします。
 - 現在動作確認済みの Komplete Audio 6 (Mk1) 以外のオーディオインターフェースにも対応します。
 - Raspberry Pi 5 を含む、ほかの Raspberry Pi 世代でもクリーンな環境を構築できるようにします。
-- PiPedal は任意コンポーネントとして扱います。AIFPB が PiPedal のディレクトリ構成に依存しないようにします。
+- AIFPB は特定の既存ペダルボード実装のディレクトリ構成に依存しないようにします。
 - まず手動セットアップ手順を文書化し、内容が安定した段階で自動化して、別の Raspberry Pi のクリーンな環境で検証します。
+
+## 便利ツール
+
+リポジトリ直下の `install.sh` は統合インストーラです。システム環境とユーザ用補助コマンドをまとめて配置します。
+
+```sh
+sh install.sh
+```
+
+## ユーザ環境への配置
+
+Raspberry Pi OS Trixie の SD カード作成から必要パッケージと AIFPB の配置までの手順は [Trixie 導入ガイド](docs/install-trixie-ja.md) にあります。
+
+`packaging/install-user.sh` は Trixie 上で必要な開発・音声パッケージを apt から導入します。Carla が未導入なら KXStudio リポジトリを追加して候補を確認後に導入し、PiPedal の公式 ARM64 `.deb` は `/tmp` 経由でインストールします。その後、コードを `/usr/local/lib/aif-pedalboard/` に、設定をユーザ設定ディレクトリに配置し、user unit と表示用 system unit を有効化します。音声競合を避けるため `pipedald.service` は停止・無効化します。単体でも次のように実行できます。
+
+```sh
+sh packaging/install-user.sh
+```
+
+実行には管理者権限が必要です。既存の AIFPB 設定、初期 Carla プロジェクト、同名コマンドは置き換わるため、必要なデータを事前に保存してください。ALSA 全二重カードを接続してから実行してください。
+
+`packaging/install-tools.sh` は `packaging/tools/` の補助コマンドを `~/bin/` に配置します。
+
+| コマンド | 用途 |
+| --- | --- |
+| `aif-pedalboard-overlay-mode` | overlayroot の状態表示と起動設定変更。`on` / `off` の設定変更後に再起動を確認します。 |
+| `aif-pedalboard-carla-headless` | AIFPB の JACK サービス停止中に Carla プロジェクトを単独起動します。 |
+| `aif-pedalboard-loop` | ボードの外部エフェクトループを操作します。 |
+| `aif-pedalboard-preset` | ボードのプリセットを操作します。 |
+| `aif-pedalboard-fx` | Carla プロジェクトの LV2 FX 定義を確認・追加・復元します。 |
+| `aif-pedalboard-configure-audio-interface` | 接続中の ALSA 全二重カードから `audio-interface.env` を生成します。 |
+
+Carla プロジェクトの初期テンプレートは `/usr/local/share/aif-pedalboard/default-jack2.carxp` に配置し、実行時に編集するプロジェクトは `~/.config/aif-pedalboard/default-jack2.carxp` に配置します。別のプロジェクトを使う場合、`AIFPB_CARLA_PROJECT` を指定できます。`aif-pedalboard-carla-headless` と `aif-pedalboard-fx` はユーザ設定の `audio-interface.env` も読み込みます。`aif-pedalboard-fx` はプロジェクトファイルを変更し Carla サービスを再起動するため、変更前にプロジェクトを保存してください。
+
+音声設定だけを作成する場合は、USB オーディオ機器を接続して `aif-pedalboard-configure-audio-interface` を実行します。既定の出力先は `~/.config/aif-pedalboard/audio-interface.env` です。既存ファイルは保持されます。置き換え時は `--force` を指定し、その前に元ファイルが `.before-日時` の名前で退避されます。
+
+Web UI は実行中ホストの名前、完全修飾名、`<ホスト名>.local` とローカル IP でのアクセスを受け付けます。追加の名前が必要な場合は `~/.config/aif-pedalboard/audio-interface.env` に `AIFPB_ALLOWED_HOSTS=alias.local,192.168.1.20` のようにカンマ区切りで設定できます。ブラウザからの更新 POST は同一オリジン確認を引き続き行います。

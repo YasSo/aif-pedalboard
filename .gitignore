@@ -10,6 +10,7 @@ src/aif_pedalboard/loop-dsp
 .venv/
 *.carxp
 *.carxp.*
+!packaging/carla/default-jack2.carxp
 *.wav
 *.ir
 *.nam

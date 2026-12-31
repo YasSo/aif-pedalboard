@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+env_file="${AIFPB_ENV_FILE:-$HOME/.config/aif-pedalboard/audio-interface.env}"
+if [[ -f "$env_file" ]]; then set -a; . "$env_file"; set +a; fi
+project="${AIFPB_CARLA_PROJECT:-$HOME/.config/aif-pedalboard/default-jack2.carxp}"
+if [[ ! -f "$project" ]]; then echo "Carla プロジェクトが見つかりません: $project" >&2; exit 1; fi
+if systemctl --user is-active --quiet aif-pedalboard; then echo "AIF Pedalboard の JACK サービスが起動中です。" >&2; exit 1; fi
+card_id="${AIFPB_ALSA_CARD_ID:-K6}"
+for _ in {1..30}; do [[ -e "/proc/asound/$card_id" ]] && break; sleep 1; done
+if [[ ! -e "/proc/asound/$card_id" ]]; then echo "ALSA カードが見つかりません: $card_id" >&2; exit 1; fi
+exec /usr/bin/carla --no-gui "$project"

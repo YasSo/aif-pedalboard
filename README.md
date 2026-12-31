@@ -19,5 +19,5 @@ This repository is under active development. Setup automation and support for co
 - Make audio device, channel, sample rate, buffer, and asset paths configurable.
 - Extend support to audio interfaces beyond the currently confirmed Komplete Audio 6 (Mk1) setup.
 - Support clean setup on additional Raspberry Pi generations, including Raspberry Pi 5.
-- Treat PiPedal as optional. AIFPB should not depend on PiPedal's directory layout.
+- AIFPB should use its own configuration and data directory layout.
 - Document manual setup first, then automate stable steps and verify them on a separate clean Raspberry Pi installation.

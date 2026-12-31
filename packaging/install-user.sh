@@ -1,0 +1,110 @@
+#!/bin/sh
+set -eu
+
+repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+user_home=${HOME:?HOME must be set}
+lib_dir=/usr/local/lib/aif-pedalboard
+share_dir=/usr/local/share/aif-pedalboard
+config_dir="$user_home/.config/aif-pedalboard"
+unit_dir="$user_home/.config/systemd/user"
+display_unit_dir=/etc/systemd/system
+install_tmp=$(mktemp -d /tmp/aif-pedalboard-install.XXXXXX)
+trap 'rm -rf "$install_tmp"' EXIT HUP INT TERM
+
+if [ "$(id -un)" = root ]; then
+    echo "通常ユーザで実行してください。" >&2
+    exit 2
+fi
+
+. /etc/os-release
+case "${ID:-}:$VERSION_CODENAME" in
+    raspios:trixie|raspbian:trixie|debian:trixie) ;;
+    *) echo "Raspberry Pi OS / Debian Trixie が必要です。" >&2; exit 1 ;;
+esac
+if [ "$(dpkg --print-architecture)" != arm64 ]; then
+    echo "Raspberry Pi OS / Debian Trixie が必要です。" >&2
+    exit 1
+fi
+
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+    ca-certificates gpgv wget curl git build-essential pkg-config python3 python3-pyqt5.qtsvg python3-rdflib \
+    pyqt5-dev-tools libmagic-dev liblo-dev libasound2-dev libpulse-dev \
+    libx11-dev libxcursor-dev libxext-dev qtbase5-dev libfluidsynth-dev \
+    alsa-utils jackd2 libjack-jackd2-dev liblilv-0-0 lilv-utils lv2-dev \
+    pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth
+
+wget -O "$install_tmp/kxstudio-repos.deb" \
+    'https://launchpad.net/~kxstudio-debian/+archive/kxstudio/+files/kxstudio-repos_11.2.0_all.deb'
+sudo apt-get install -y "$install_tmp/kxstudio-repos.deb"
+sudo apt-get update
+apt-cache policy carla
+if ! apt-cache policy carla | grep -qE 'Candidate: [^ (]'; then
+    echo "有効な APT 候補がないため Carla を導入できません。上の apt-cache policy の結果を確認してください。" >&2
+    exit 1
+fi
+sudo apt-get install -y carla
+
+# Resolve the current ARM64 release asset from the upstream GitHub release API.
+pipedal_url=$(python3 -c 'import json,urllib.request; d=json.load(urllib.request.urlopen("https://api.github.com/repos/rerdavies/pipedal/releases/latest",timeout=30)); a=[x["browser_download_url"] for x in d.get("assets",[]) if x["name"].endswith("_arm64.deb")]; print(a[0] if a else "")')
+if [ -z "$pipedal_url" ]; then echo "PiPedal の公式 ARM64 パッケージが見つかりません。" >&2; exit 1; fi
+pipedal_deb="$install_tmp/$(basename "$pipedal_url")"
+wget -O "$pipedal_deb" "$pipedal_url"
+sudo apt-get install -y "$pipedal_deb"
+
+for uri in \
+    'http://two-play.com/plugins/toob-cab-ir' \
+    'http://two-play.com/plugins/toob-nam' \
+    'http://two-play.com/plugins/toob-convolution-reverb-stereo' \
+    'http://two-play.com/plugins/toob-freeverb' \
+    'http://two-play.com/plugins/toob-noise-gate' \
+    'http://two-play.com/plugins/toob-compressor' \
+    'http://two-play.com/plugins/toob-chorus'; do
+    if ! lv2ls | grep -Fxq "$uri"; then
+        echo "必要な LV2 プラグインが見つかりません: $uri" >&2
+        exit 1
+    fi
+done
+
+sudo install -d -m 0755 "$lib_dir" "$share_dir"
+mkdir -p "$config_dir" "$unit_dir"
+for name in board.py start.py display.py; do
+    sudo install -m 0644 "$repo_dir/src/aif_pedalboard/$name" "$lib_dir/$name"
+done
+sudo install -m 0644 "$repo_dir/packaging/carla/default-jack2.carxp" "$share_dir/default-jack2.carxp"
+install -m 0644 "$repo_dir/packaging/carla/default-jack2.carxp" "$config_dir/default-jack2.carxp"
+install -m 0644 "$repo_dir/packaging/defaults/presets.json" "$config_dir/presets.json"
+install -m 0644 "$repo_dir/packaging/defaults/preload.json" "$config_dir/preload.json"
+
+cc -O2 -Wall -Wextra "$repo_dir/src/aif_pedalboard/loop-dsp.c" -ljack -lm -o "$install_tmp/loop-dsp"
+sudo install -m 0755 "$install_tmp/loop-dsp" "$lib_dir/loop-dsp"
+
+python3 "$repo_dir/packaging/tools/aif-pedalboard-configure-audio-interface" \
+    --output "$config_dir/audio-interface.env" --force
+python3 "$lib_dir/board.py" init
+
+for source in "$repo_dir"/packaging/systemd/user/*.service; do
+    name=${source##*/}
+    target="$unit_dir/$name"
+    install -m 0644 "$source" "$target"
+done
+
+python3 - "$repo_dir/packaging/systemd/system/aif-pedalboard-display@.service" "$user_home" "$install_tmp/aif-pedalboard-display@.service" <<'PY'
+from pathlib import Path
+import sys
+source, home, destination = map(Path, sys.argv[1:])
+destination.write_text(source.read_text().replace('%h', str(home)))
+PY
+sudo install -m 0644 "$install_tmp/aif-pedalboard-display@.service" \
+    "$display_unit_dir/aif-pedalboard-display@.service"
+
+systemctl --user daemon-reload
+sudo systemctl daemon-reload
+systemctl --user enable aif-pedalboard.service aif-pedalboard-web.service aif-pedalboard-midi.service aif-pedalboard-loop-dsp.service
+sudo systemctl enable "aif-pedalboard-display@$(id -un).service"
+if systemctl is-enabled --quiet pipedald.service || systemctl is-active --quiet pipedald.service; then
+    sudo systemctl disable --now pipedald.service
+fi
+
+echo "コード・設定・unit を配置しました。設定は $config_dir/audio-interface.env にあります。"
+echo "競合する音声サービス pipedald は停止・無効化しました。AIFPB サービスは次回ログインまたは起動時に開始します。"

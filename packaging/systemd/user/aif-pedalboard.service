@@ -8,9 +8,9 @@ StartLimitIntervalSec=0
 [Service]
 EnvironmentFile=%h/.config/aif-pedalboard/audio-interface.env
 Environment=JACK_NO_START_SERVER=1
-ExecStartPre=/usr/bin/python3 %h/.local/lib/aif-pedalboard/start.py card
+ExecStartPre=/usr/bin/python3 /usr/local/lib/aif-pedalboard/start.py card
 ExecStart=/usr/bin/jackd -R -P ${AIFPB_RT_PRIORITY} -d alsa -d ${AIFPB_ALSA_DEVICE} -r ${AIFPB_SAMPLE_RATE} -p ${AIFPB_BUFFER_SIZE} -n ${AIFPB_PERIODS}
-ExecStartPost=/usr/bin/python3 %h/.local/lib/aif-pedalboard/start.py jack
+ExecStartPost=/usr/bin/python3 /usr/local/lib/aif-pedalboard/start.py jack
 Restart=always
 RestartSec=5
 

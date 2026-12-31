@@ -3,7 +3,7 @@ Description=AIF Pedalboard web control
 
 [Service]
 EnvironmentFile=%h/.config/aif-pedalboard/audio-interface.env
-ExecStart=/usr/bin/python3 -I %h/.local/lib/aif-pedalboard/board.py web
+ExecStart=/usr/bin/python3 -I /usr/local/lib/aif-pedalboard/board.py web
 Restart=on-failure
 RestartSec=5
 

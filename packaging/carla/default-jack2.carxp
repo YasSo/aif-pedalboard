@@ -1,0 +1,406 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!DOCTYPE CARLA-PROJECT>
+<CARLA-PROJECT VERSION="2.5">
+ <EngineSettings>
+  <ForceStereo>false</ForceStereo>
+  <PreferPluginBridges>false</PreferPluginBridges>
+  <PreferUiBridges>true</PreferUiBridges>
+  <UIsAlwaysOnTop>false</UIsAlwaysOnTop>
+  <MaxParameters>200</MaxParameters>
+  <UIBridgesTimeout>4000</UIBridgesTimeout>
+ </EngineSettings>
+
+ <Transport>
+  <BeatsPerMinute>120</BeatsPerMinute>
+ </Transport>
+
+
+ <Plugin>
+  <Info>
+   <Type>LV2</Type>
+   <Name>TooB Cab IR</Name>
+   <URI>http://two-play.com/plugins/toob-cab-ir</URI>
+  </Info>
+
+  <Data>
+   <Active>Yes</Active>
+   <Volume>0.7229657</Volume>
+   <ControlChannel>1</ControlChannel>
+   <Options>0x0</Options>
+
+   <Parameter>
+    <Index>0</Index>
+    <Name>Volume</Name>
+    <Symbol>reverb_mix</Symbol>
+    <Value>-9.60000038146973</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>1</Index>
+    <Name>Volume</Name>
+    <Symbol>reverb_mix2</Symbol>
+    <Value>-3</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>2</Index>
+    <Name>Volume</Name>
+    <Symbol>reverb_mix3</Symbol>
+    <Value>-3</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>4</Index>
+    <Name>Direct</Name>
+    <Symbol>direct_mix</Symbol>
+    <Value>-39.7000007629395</Value>
+   </Parameter>
+
+   <CustomData>
+    <Type>http://lv2plug.in/ns/ext/atom#String</Type>
+    <Key>http://two-play.com/plugins/toob-cab-ir#impulseFile</Key>
+    <Value>Modern UK 001.wav</Value>
+   </CustomData>
+
+   <CustomData>
+    <Type>http://lv2plug.in/ns/ext/atom#String</Type>
+    <Key>http://two-play.com/plugins/toob-cab-ir#impulseFile2</Key>
+    <Value></Value>
+   </CustomData>
+
+   <CustomData>
+    <Type>http://lv2plug.in/ns/ext/atom#String</Type>
+    <Key>http://two-play.com/plugins/toob-cab-ir#impulseFile3</Key>
+    <Value></Value>
+   </CustomData>
+
+   <CustomData>
+    <Type>http://kxstudio.sf.net/ns/carla/property</Type>
+    <Key>CarlaSkinIsCompacted</Key>
+    <Value>false</Value>
+   </CustomData>
+  </Data>
+ </Plugin>
+
+
+ <Plugin>
+  <Info>
+   <Type>INTERNAL</Type>
+   <Name>ZynAlienWah</Name>
+   <Label>zynalienwah</Label>
+  </Info>
+
+  <Data>
+   <Active>Yes</Active>
+   <DryWet>0</DryWet>
+   <ControlChannel>1</ControlChannel>
+   <Options>0x5</Options>
+
+   <Parameter>
+    <Index>0</Index>
+    <Name>LFO Frequency</Name>
+    <Value>70</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>1</Index>
+    <Name>LFO Randomness</Name>
+    <Value>0</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>2</Index>
+    <Name>LFO Type</Name>
+    <Value>0</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>3</Index>
+    <Name>LFO Stereo</Name>
+    <Value>62</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>4</Index>
+    <Name>Depth</Name>
+    <Value>60</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>5</Index>
+    <Name>Feedback</Name>
+    <Value>105</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>6</Index>
+    <Name>Delay</Name>
+    <Value>25</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>7</Index>
+    <Name>L/R Cross</Name>
+    <Value>0</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>8</Index>
+    <Name>Phase</Name>
+    <Value>64</Value>
+   </Parameter>
+
+   <CurrentMidiBank>1</CurrentMidiBank>
+   <CurrentMidiProgram>1</CurrentMidiProgram>
+  </Data>
+ </Plugin>
+
+
+ <Plugin>
+  <Info>
+   <Type>LV2</Type>
+   <Name>TooB Neural Amp Modeler</Name>
+   <URI>http://two-play.com/plugins/toob-nam</URI>
+  </Info>
+
+  <Data>
+   <Active>Yes</Active>
+   <Volume>0.7758824</Volume>
+   <ControlChannel>1</ControlChannel>
+   <Options>0x0</Options>
+
+   <Parameter>
+    <Index>0</Index>
+    <Name>Input Gain</Name>
+    <Symbol>inputGain</Symbol>
+    <Value>0</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>2</Index>
+    <Name>Quality</Name>
+    <Symbol>modelSize</Symbol>
+    <Value>0</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>3</Index>
+    <Name>Output Gain</Name>
+    <Symbol>outputGain</Symbol>
+    <Value>0</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>4</Index>
+    <Name>Noise Gate</Name>
+    <Symbol>gate</Symbol>
+    <Value>-120</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>6</Index>
+    <Name>Threaded</Name>
+    <Symbol>buffer</Symbol>
+    <Value>0</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>7</Index>
+    <Name>Type</Name>
+    <Symbol>toneStack</Symbol>
+    <Value>0</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>8</Index>
+    <Name>Bass</Name>
+    <Symbol>bass</Symbol>
+    <Value>5</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>9</Index>
+    <Name>Mid</Name>
+    <Symbol>mid</Symbol>
+    <Value>5</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>10</Index>
+    <Name>Treble</Name>
+    <Symbol>treble</Symbol>
+    <Value>5</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>11</Index>
+    <Name>Input Calibration</Name>
+    <Symbol>inputCalibrationMode</Symbol>
+    <Value>1</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>12</Index>
+    <Name>Value</Name>
+    <Symbol>calibration</Symbol>
+    <Value>-6</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>13</Index>
+    <Name>Output Calibration</Name>
+    <Symbol>outputCalibration</Symbol>
+    <Value>0</Value>
+   </Parameter>
+
+   <CustomData>
+    <Type>http://lv2plug.in/ns/ext/atom#Path</Type>
+    <Key>http://two-play.com/plugins/toob-nam#modelFile</Key>
+    <Value>1960 Fender Tweed Deluxe 5E3 - Crunch.nam</Value>
+   </CustomData>
+
+   <CustomData>
+    <Type>http://kxstudio.sf.net/ns/carla/property</Type>
+    <Key>CarlaSkinIsCompacted</Key>
+    <Value>false</Value>
+   </CustomData>
+  </Data>
+ </Plugin>
+
+
+ <Plugin>
+  <Info>
+   <Type>LV2</Type>
+   <Name>TooB Convolution Reverb (Stereo)</Name>
+   <URI>http://two-play.com/plugins/toob-convolution-reverb-stereo</URI>
+  </Info>
+
+  <Data>
+   <Active>Yes</Active>
+   <DryWet>0</DryWet>
+   <ControlChannel>1</ControlChannel>
+   <Options>0x0</Options>
+
+   <Parameter>
+    <Index>0</Index>
+    <Name>Bypass</Name>
+    <Symbol>bypass</Symbol>
+    <Value>1</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>2</Index>
+    <Name>Direct</Name>
+    <Symbol>direct_mix</Symbol>
+    <Value>0</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>3</Index>
+    <Name>Reverb</Name>
+    <Symbol>reverb_mix</Symbol>
+    <Value>-12</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>4</Index>
+    <Name>Width</Name>
+    <Symbol>width</Symbol>
+    <Value>1</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>7</Index>
+    <Name>Predelay</Name>
+    <Symbol>predelay_new</Symbol>
+    <Value>1</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>8</Index>
+    <Name>Start Offset</Name>
+    <Symbol>start</Symbol>
+    <Value>1</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>9</Index>
+    <Name>Stretch</Name>
+    <Symbol>stretch</Symbol>
+    <Value>1</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>10</Index>
+    <Name>Decay</Name>
+    <Symbol>decay</Symbol>
+    <Value>0</Value>
+   </Parameter>
+
+   <Parameter>
+    <Index>11</Index>
+    <Name>Tails</Name>
+    <Symbol>tails</Symbol>
+    <Value>1</Value>
+   </Parameter>
+
+   <CustomData>
+    <Type>http://lv2plug.in/ns/ext/atom#Path</Type>
+    <Key>http://two-play.com/plugins/toob-impulse#impulseFile</Key>
+    <Value>Genesis 6 Studio Live Room.wav</Value>
+   </CustomData>
+  </Data>
+ </Plugin>
+
+ <Plugin><Info><Type>LV2</Type><Name>TooB Freeverb</Name><URI>http://two-play.com/plugins/toob-freeverb</URI></Info><Data><Active>Yes</Active><ControlChannel>1</ControlChannel><Options>0x0</Options><Parameter><Index>0</Index><Name>bypass</Name><Symbol>bypass</Symbol><Value>1.0</Value></Parameter><Parameter><Index>1</Index><Name>dryWet</Name><Symbol>dryWet</Symbol><Value>0.75</Value></Parameter><Parameter><Index>2</Index><Name>roomSize</Name><Symbol>roomSize</Symbol><Value>0.5</Value></Parameter><Parameter><Index>3</Index><Name>damping</Name><Symbol>damping</Symbol><Value>0.0</Value></Parameter><Parameter><Index>4</Index><Name>tails</Name><Symbol>tails</Symbol><Value>1.0</Value></Parameter></Data></Plugin><Plugin><Info><Type>LV2</Type><Name>TooB Noise Gate</Name><URI>http://two-play.com/plugins/toob-noise-gate</URI></Info><Data><Active>Yes</Active><ControlChannel>1</ControlChannel><Options>0x0</Options><Parameter><Index>0</Index><Name>threshold</Name><Symbol>threshold</Symbol><Value>-90.0</Value></Parameter><Parameter><Index>1</Index><Name>hysteresis</Name><Symbol>hysteresis</Symbol><Value>-6.0</Value></Parameter><Parameter><Index>3</Index><Name>reduction</Name><Symbol>reduction</Symbol><Value>-60.0</Value></Parameter><Parameter><Index>4</Index><Name>attack</Name><Symbol>attack</Symbol><Value>1.0</Value></Parameter><Parameter><Index>5</Index><Name>hold</Name><Symbol>hold</Symbol><Value>100.0</Value></Parameter><Parameter><Index>6</Index><Name>release</Name><Symbol>release</Symbol><Value>330.0</Value></Parameter></Data></Plugin><Plugin><Info><Type>LV2</Type><Name>TooB OTA Compressor</Name><URI>http://two-play.com/plugins/toob-compressor</URI></Info><Data><Active>Yes</Active><ControlChannel>1</ControlChannel><Options>0x0</Options><Parameter><Index>0</Index><Name>trim</Name><Symbol>trim</Symbol><Value>0.0</Value></Parameter><Parameter><Index>2</Index><Name>sensitivity</Name><Symbol>sensitivity</Symbol><Value>0.5</Value></Parameter><Parameter><Index>3</Index><Name>release</Name><Symbol>release</Symbol><Value>1500.0</Value></Parameter><Parameter><Index>5</Index><Name>dryWet</Name><Symbol>dryWet</Symbol><Value>1.0</Value></Parameter><Parameter><Index>6</Index><Name>output</Name><Symbol>output</Symbol><Value>0.0</Value></Parameter></Data></Plugin><Plugin><Info><Type>LV2</Type><Name>TooB CE-2 Chorus</Name><URI>http://two-play.com/plugins/toob-chorus</URI></Info><Data><Active>Yes</Active><ControlChannel>1</ControlChannel><Options>0x0</Options><Parameter><Index>0</Index><Name>rate</Name><Symbol>rate</Symbol><Value>0.5</Value></Parameter><Parameter><Index>1</Index><Name>depth</Name><Symbol>depth</Symbol><Value>0.5</Value></Parameter><Parameter><Index>2</Index><Name>dryWet</Name><Symbol>dryWet</Symbol><Value>1.0</Value></Parameter></Data></Plugin><ExternalPatchbay>
+  <Connection>
+   <Source>system:capture_1</Source>
+   <Target>ZynAlienWah:input_1</Target>
+  </Connection>
+  <Connection>
+   <Source>ZynAlienWah:output_1</Source>
+   <Target>TooB Neural Amp Modeler:In</Target>
+  </Connection>
+  <Connection>
+   <Source>TooB Cab IR:Out</Source>
+   <Target>TooB Convolution Reverb (Stereo):InL</Target>
+  </Connection>
+  <Connection>
+   <Source>TooB Cab IR:Out</Source>
+   <Target>TooB Convolution Reverb (Stereo):InR</Target>
+  </Connection>
+  <Connection>
+   <Source>ZynAlienWah:output_1</Source>
+   <Target>system:playback_3</Target>
+  </Connection>
+  <Connection>
+   <Source>TooB Neural Amp Modeler:Out</Source>
+   <Target>TooB Cab IR:In</Target>
+  </Connection>
+  <Connection>
+   <Source>TooB Convolution Reverb (Stereo):OutL</Source>
+   <Target>system:playback_1</Target>
+  </Connection>
+  <Connection>
+   <Source>TooB Convolution Reverb (Stereo):OutR</Source>
+   <Target>system:playback_2</Target>
+  </Connection>
+  <Positions>
+   <Position x1="2005" y1="1406" x2="2415" y2="1362">
+    <Name>system</Name>
+   </Position>
+   <Position x1="2232" y1="1367" pluginId="0">
+    <Name>TooB Cab IR</Name>
+   </Position>
+   <Position x1="1967" y1="1219" pluginId="1">
+    <Name>ZynAlienWah</Name>
+   </Position>
+   <Position x1="1945" y1="1317" pluginId="2">
+    <Name>TooB Neural Amp Modeler</Name>
+   </Position>
+   <Position x1="2211" y1="1206" pluginId="3">
+    <Name>TooB Convolution Reverb (Stereo)</Name>
+   </Position>
+  </Positions>
+ </ExternalPatchbay>
+</CARLA-PROJECT>

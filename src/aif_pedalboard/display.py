@@ -69,7 +69,13 @@ def main(s):
     if curses.COLORS >= 256: curses.init_pair(3,bright,dark)
     else: curses.init_pair(3,curses.COLOR_GREEN,curses.COLOR_BLACK)
     s.nodelay(True)
+    screen=s
     while True:
+        screen_h,screen_w=screen.getmaxyx()
+        if screen_w>=100 and screen_h>=30:
+            s=curses.newwin(30,100,(screen_h-30)//2,(screen_w-100)//2)
+        else:
+            s=screen
         h,w=s.getmaxyx()
         # The 800x480 panel visibly fits 100x30 cells. The tty may report a
         # larger virtual canvas (for example 128x48), which gets cropped.

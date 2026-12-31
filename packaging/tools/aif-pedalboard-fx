@@ -1,0 +1,104 @@
+#!/usr/bin/python3 -I
+import ctypes as c,math
+P,S=c.c_void_p,c.c_char_p
+def lv_ranges():
+    # Run in an isolated process. Only read LV2 metadata, never instantiate plugins.
+    L=c.CDLL('liblilv-0.so.0')
+    def fn(name,r,*args):
+        f=getattr(L,'lilv_'+name); f.restype=r;f.argtypes=args;return f
+    world=fn('world_new',P)()
+    if not world:return {}
+    fn('world_load_all',None,P)(world)
+    pool=fn('world_get_all_plugins',P,P)(world)
+    uri=fn('new_uri',P,P,S)
+    lookup=fn('plugins_get_by_uri',P,P,P)
+    count=fn('plugin_get_num_ports',c.c_uint,P)
+    get=fn('plugin_get_port_by_index',P,P,c.c_uint)
+    symbol=fn('port_get_symbol',P,P,P)
+    string=fn('node_as_string',S,P)
+    istype=fn('port_is_a',c.c_bool,P,P,P)
+    has=fn('port_has_property',c.c_bool,P,P,P)
+    ranges=fn('plugin_get_port_ranges_float',None,P,P,P,P)
+    control,inp,tog,integer=[uri(world,b'http://lv2plug.in/ns/lv2core#'+t) for t in (b'ControlPort',b'InputPort',b'toggled',b'integer')]
+    audio=uri(world,b'http://lv2plug.in/ns/lv2core#AudioPort')
+    out=uri(world,b'http://lv2plug.in/ns/lv2core#OutputPort')
+    end=fn('plugins_is_end',c.c_bool,P,P)
+    nxt=fn('plugins_next',P,P,P)
+    item=fn('plugins_get',P,P,P)
+    getname=fn('plugin_get_name',P,P)
+    geturi=fn('plugin_get_uri',P,P)
+    it=fn('plugins_begin',P,P)(pool)
+    while not end(pool,it):
+        plugin=item(pool,it)
+        it=nxt(pool,it)
+        node=getname(plugin)
+        if not node:continue
+        name=string(node).decode()
+        address=string(geturi(plugin)).decode()
+        n=count(plugin)
+        values=(c.c_float*n)()
+        ranges(plugin,None,None,values)
+        ins=outs=idx=0
+        params=[]
+        for i in range(n):
+            port=get(plugin,i)
+            if istype(plugin,port,audio):
+                ins+=int(istype(plugin,port,inp))
+                outs+=int(istype(plugin,port,out))
+            if istype(plugin,port,control):
+                if istype(plugin,port,inp) and math.isfinite(values[i]):
+                    params.append((idx,string(symbol(plugin,port)).decode(),values[i]))
+                idx+=1
+        if 1<=ins<=2 and 1<=outs<=2 and ':' not in name and len(name.encode())<=55:
+            yield name,address,ins,outs,params
+
+import sys,os,tempfile,subprocess as sp,shutil,xml.etree.ElementTree as E
+from pathlib import Path
+base=Path(os.environ.get('AIFPB_CARLA_PROJECT',str(Path.home()/'.config/aif-pedalboard/default-jack2.carxp'))).expanduser()
+backup=base.with_suffix('.carxp.before-fx')
+def publish(raw):
+    with tempfile.NamedTemporaryFile(dir=base.parent,delete=False) as f:f.write(raw)
+    os.replace(f.name,base)
+def restart():
+    sp.run(['systemctl','--user','restart','aif-pedalboard-carla'],check=True)
+cmd,*args=sys.argv[1:] or ['list']
+if cmd=='undo':
+    if not backup.exists():sys.exit('バックアップなし')
+    publish(backup.read_bytes());restart();sys.exit()
+tree=E.parse(base)
+root=tree.getroot()
+plugins=root.findall('Plugin')
+known={x.findtext('Info/Name') for x in plugins}
+pool=sorted(lv_ranges())
+if cmd=='list':
+    for name,url,a,b,_ in pool:print('+' if name in known else ' ',f'{a}→{b}',name)
+    sys.exit()
+if cmd!='add' or not args:sys.exit('aif-pedalboard-fx list | add "TooB Freeverb" ... | undo')
+added=[]
+for key in args:
+    hits=[x for x in pool if key in x[:2]]
+    if len(hits)!=1:sys.exit('候補を特定できません '+key)
+    name,url,a,b,params=hits[0]
+    if name in known:continue
+    plug=E.Element('Plugin')
+    info=E.SubElement(plug,'Info')
+    for k,v in [('Type','LV2'),('Name',name),('URI',url)]:E.SubElement(info,k).text=v
+    data=E.SubElement(plug,'Data')
+    for k,v in [('Active','Yes'),('ControlChannel','1'),('Options','0x0')]:E.SubElement(data,k).text=v
+    for idx,sym,value in params:
+        param=E.SubElement(data,'Parameter')
+        for k,v in [('Index',idx),('Name',sym),('Symbol',sym),('Value',value)]:E.SubElement(param,k).text=str(v)
+    root.insert(list(root).index(plugins[-1])+1,plug)
+    plugins.append(plug);known.add(name);added.append(name)
+if not added:sys.exit('追加済み')
+raw=b"<?xml version='1.0' encoding='UTF-8'?>\n<!DOCTYPE CARLA-PROJECT>\n"+E.tostring(root,encoding='utf-8',short_empty_elements=False)
+shutil.copy2(base,backup)
+publish(raw)
+try:
+    restart()
+    ports=sp.check_output(['jack_lsp'],text=True).splitlines()
+    for name in added:
+        if not any(p.startswith(name+':') for p in ports):raise RuntimeError('ポートなし '+name)
+except Exception:
+    publish(backup.read_bytes());restart();raise
+print('追加完了',*added)

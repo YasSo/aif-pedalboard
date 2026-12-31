@@ -21,7 +21,7 @@ StandardError=journal
 TTYReset=yes
 TTYVHangup=yes
 TTYVTDisallocate=yes
-ExecStart=/usr/bin/python3 -I %h/.local/lib/aif-pedalboard/display.py
+ExecStart=/usr/bin/python3 -I /usr/local/lib/aif-pedalboard/display.py
 Restart=on-failure
 RestartSec=2
 

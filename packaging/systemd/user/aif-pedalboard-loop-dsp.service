@@ -3,7 +3,7 @@ Description=AIF Pedalboard external effects loop DSP
 After=default.target
 
 [Service]
-ExecStart=%h/.local/lib/aif-pedalboard/loop-dsp
+ExecStart=/usr/local/lib/aif-pedalboard/loop-dsp
 Restart=always
 RestartSec=1
 
