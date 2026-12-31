@@ -61,7 +61,7 @@ mkdir -p "$pipedal_cache_dir"
 pipedal_package_is_valid() {
     [ -f "$1" ] &&
         [ "$(dpkg-deb --field "$1" Package 2>/dev/null || true)" = pipedal ] &&
-        [ "$(dpkg-deb --field "$1" Architecture 2>/dev/null || true)" = arm64
+        [ "$(dpkg-deb --field "$1" Architecture 2>/dev/null || true)" = arm64 ]
 }
 reuse_pipedal_package() {
     for candidate in \
