@@ -1,7 +1,5 @@
 # AIF Pedalboard
 
-[日本語](README.ja.md) | [English](README.md)
-
 AIF Pedalboard（AIFPB）は、USB Audio Interface（AIF）と Raspberry Pi 上で動作する Carla を使って、ギター・ベース用のマルチエフェクター・ペダルボードを実現します。AIF がマルチチャンネル対応の場合、SEND/RETURN 端子として利用することで、外部エフェクターをエフェクトループに組み込めます。Carla の Patchbay 機能を使い、エフェクターの並び順も自由に入れ替えられます。このリポジトリでは、クリーンな Raspberry Pi OS のセットアップから再現できる手順を整えることを目指しています。
 
 現在、動作確認している組み合わせは以下の通りです。
@@ -36,7 +34,7 @@ sh install.sh
 
 ## ユーザ環境への配置
 
-Raspberry Pi OS Trixie の SD カード作成から必要パッケージと AIFPB の配置までの手順は [Trixie 導入ガイド](docs/install-trixie-ja.md) にあります。
+Raspberry Pi OS Trixie の準備、リポジトリの取得、統合インストーラの実行手順は [Trixie 導入ガイド](docs/install-trixie-ja.md) にあります。
 
 `packaging/install-user.sh` は Trixie 上で必要な開発・音声パッケージを apt から導入します。Carla が未導入なら KXStudio リポジトリを追加して候補を確認後に導入し、PiPedal の公式 ARM64 `.deb` は `/tmp` 経由でインストールします。その後、コードを `/usr/local/lib/aif-pedalboard/` に、設定をユーザ設定ディレクトリに配置し、user unit と表示用 system unit を有効化します。音声競合を避けるため `pipedald.service` は停止・無効化します。単体でも次のように実行できます。
 

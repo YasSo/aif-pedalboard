@@ -18,13 +18,38 @@ Imager の OS 一覧は更新されることがあるため、Trixie が表示�
 
 ## AIFPB インストールに必要なもの
 
-OS 起動後にリポジトリを Pi に用意し、通常ユーザで統合インストーラを実行します。スクリプトは Trixie と ARM64 を確認し、ALSA ツール、JACK、PipeWire、WirePlumber、Bluetooth 用 SPA、LV2 開発・検査ツールを apt で導入します。Carla が未導入の場合は KXStudio リポジトリパッケージを追加し、`apt-cache policy carla` で候補を確認してから Carla を導入します。PiPedal の公式 ARM64 リリース `.deb` も取得し、`/tmp` に置いて apt でインストールします。PiPedal パッケージには ToobAmp LV2 プラグインが含まれます。
+OS 起動後、ネットワークに接続して通常ユーザでリポジトリを取得します。`git` がまだない場合は先に導入します。
+
+```sh
+sudo apt-get update
+sudo apt-get install -y git
+git clone --branch main https://github.com/YasSo/aif-pedalboard.git
+cd ~/aif-pedalboard
+```
+
+Komplete Audio 6 など、使用する USB オーディオ機器を接続してから統合インストーラを実行します。
 
 ```sh
 sh install.sh
 ```
 
-統合スクリプトはコードを `/usr/local/lib/aif-pedalboard/` に、設定を `~/.config/aif-pedalboard/` に置きます。接続中の ALSA 全二重カードを調べて `audio-interface.env` を生成し、複数候補では選択を求めます。初期 Carla プロジェクトと `Default` プリセットを配置し、ボード設定を作成してから user unit と表示用 system unit を有効化します。補助コマンドは `~/bin/` に配置されます。クリーン導入用のため、対象パスにある同名ファイルは置き換えます。PiPedal パッケージが音声サービスを有効にした場合は、AIFPB と音声デバイスが競合しないよう `pipedald.service` を停止・無効化します。
+統合インストーラは Trixie と ARM64 を確認し、ALSA ツール、JACK、PipeWire、WirePlumber、Bluetooth 用 SPA、LV2 開発・検査ツールを導入します。Carla が未導入の場合は KXStudio リポジトリを追加し、候補を確認して Carla を導入します。PiPedal の公式 ARM64 リリース `.deb` は `/tmp` に置いてインストールします。PiPedal パッケージには ToobAmp LV2 プラグインが含まれます。
+
+パッケージ導入中に jackd2 から「リアルタイム実行優先度を有効にしますか？」と聞かれたら **はい** を選びます。AIFPB は JACK をリアルタイムモードで起動します。この設定は `audio` グループにリアルタイム優先度とメモリロックを許可します。実行ユーザが `audio` グループに入っているか確認してください。
+
+```sh
+id -nG
+```
+
+`audio` が表示されない場合は追加して、再ログインまたは再起動します。
+
+```sh
+sudo usermod -aG audio "$USER"
+```
+
+この選択は後から `sudo dpkg-reconfigure jackd2` でも変更できます。[Debian JACK の説明](https://wiki.debian.org/JACK)も参照してください。
+
+コードは `/usr/local/lib/aif-pedalboard/`、設定は `~/.config/aif-pedalboard/` に配置されます。接続中の ALSA 全二重カードを調べて `audio-interface.env` を生成し、複数候補では選択を求めます。初期 Carla プロジェクトと `Default` プリセットを配置し、関連サービスを有効にします。補助コマンドは `~/bin/` に配置されます。PiPedal の `pipedald.service` は AIFPB と音声デバイスが競合しないよう停止・無効化されます。既存の AIFPB 設定や同名コマンドは置き換わるため、必要なデータは事前に保存してください。
 
 ## オーディオ設定とプラグイン
 

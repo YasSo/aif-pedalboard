@@ -38,8 +38,9 @@ wget -O "$install_tmp/kxstudio-repos.deb" \
     'https://launchpad.net/~kxstudio-debian/+archive/kxstudio/+files/kxstudio-repos_11.2.0_all.deb'
 sudo apt-get install -y "$install_tmp/kxstudio-repos.deb"
 sudo apt-get update
-apt-cache policy carla
-if ! apt-cache policy carla | grep -qE 'Candidate: [^ (]'; then
+carla_policy=$(LC_ALL=C apt-cache policy carla)
+printf '%s\n' "$carla_policy"
+if ! printf '%s\n' "$carla_policy" | grep -qE '^Candidate: [^ (]'; then
     echo "有効な APT 候補がないため Carla を導入できません。上の apt-cache policy の結果を確認してください。" >&2
     exit 1
 fi

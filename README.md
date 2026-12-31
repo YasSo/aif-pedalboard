@@ -1,7 +1,5 @@
 # AIF Pedalboard
 
-[日本語](README.ja.md) | English
-
 AIF Pedalboard (AIFPB) uses a USB Audio Interface (AIF) and Carla running on a Raspberry Pi to provide a multi-effects pedalboard for guitar and bass. When the AIF supports multiple channels, its inputs and outputs can be used as SEND/RETURN connections to add external effects to an effects loop. Carla's Patchbay allows the effects order to be rearranged freely. This repository aims to document a reproducible setup, starting with a clean Raspberry Pi OS installation.
 
 The currently confirmed setup is:
@@ -11,6 +9,16 @@ The currently confirmed setup is:
 ## Project status
 
 This repository is under active development. Setup automation and support for configurable audio hardware and asset locations are being developed. The current implementation is an initial development baseline and is not yet a general-purpose installation.
+
+## Installation
+
+For Raspberry Pi OS Trixie setup, cloning the repository, and running the integrated installer, see the [Trixie installation guide](docs/install-trixie.md).
+
+```sh
+git clone --branch main https://github.com/YasSo/aif-pedalboard.git
+cd ~/aif-pedalboard
+sh install.sh
+```
 
 ## Planned direction
 
