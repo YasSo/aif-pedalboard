@@ -46,7 +46,7 @@ Open `Preload presets` to choose which presets load at startup. Check the preset
 - `Save only` saves the priority list. It takes effect at the next Carla start or reload.
 - `Save and reload` saves the list and reloads Carla. Audio stops for a few seconds during the reload.
 
-## TUI and the local display
+## Appendix: TUI and the local display
 
 Pressing `q` in the on-device TUI exits only the display program and leaves tty1 blank. To show it again over SSH, run:
 
@@ -61,3 +61,5 @@ sudo systemctl start getty@tty1.service
 ```
 
 The audio and Web UI services keep running after the TUI exits.
+
+For switching to standard Carla or PiPedal and for remote Carla GUI access, see the [operation guide](advanced-operation.md).

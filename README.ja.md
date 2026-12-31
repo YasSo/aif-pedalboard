@@ -38,6 +38,8 @@ Raspberry Pi OS Trixie の準備、リポジトリの取得、統合インスト
 
 Web UI の使い方は [Web UI 操作マニュアル](docs/web-ui-ja.md) を参照してください。
 
+標準の Carla や PiPedal への切替、SSH経由のCarla GUIについては[運用ガイド](docs/advanced-operation-ja.md)を参照してください。
+
 `packaging/install-user.sh` は Trixie 上で必要な開発・音声パッケージを apt から導入します。Carla が未導入なら KXStudio リポジトリを追加して候補を確認後に導入し、PiPedal の公式 ARM64 `.deb` は `/tmp` 経由でインストールします。その後、コードを `/usr/local/lib/aif-pedalboard/` に、設定をユーザ設定ディレクトリに配置し、user unit と表示用 system unit を有効化します。音声競合を避けるため `pipedald.service` は停止・無効化します。単体でも次のように実行できます。
 
 ```sh

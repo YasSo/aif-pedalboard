@@ -46,7 +46,7 @@ AIF Pedalboard の Web UI では、プリセットの切替、エフェクトの
 - `Save only`: 優先順位を保存します。Carlaの次回起動または再読み込み時に反映されます。
 - `Save and reload`: 保存してCarlaを再読み込みします。再読み込み中は音声が数秒止まります。
 
-## TUIと本体ディスプレイ
+## 付録: TUIと本体ディスプレイ
 
 本体ディスプレイのTUIで `q` を押すとTUIだけが終了し、tty1は空白になります。SSHから再表示するには次を実行します。
 
@@ -61,3 +61,5 @@ sudo systemctl start getty@tty1.service
 ```
 
 音声とWeb UIのサービスはTUIを終了しても動き続けます。
+
+標準のCarlaやPiPedalへの切替、SSH経由のCarla GUIについては[運用ガイド](advanced-operation-ja.md)を参照してください。
