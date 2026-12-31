@@ -1,0 +1,29 @@
+[Unit]
+Description=AIF Pedalboard status display for %i
+Wants=user@%U.service
+After=user@%U.service systemd-user-sessions.service
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+
+[Service]
+Type=simple
+User=%i
+SupplementaryGroups=tty
+Environment=HOME=%h
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+Environment=TERM=linux
+EnvironmentFile=%h/.config/aif-pedalboard/audio-interface.env
+WorkingDirectory=%h
+TTYPath=/dev/tty1
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=journal
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+ExecStart=/usr/bin/python3 -I %h/.local/lib/aif-pedalboard/display.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

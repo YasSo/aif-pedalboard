@@ -1,0 +1,18 @@
+[Unit]
+Description=AIF Pedalboard Carla engine and routing
+PartOf=aif-pedalboard.service
+Wants=aif-pedalboard-loop-dsp.service
+After=aif-pedalboard.service aif-pedalboard-loop-dsp.service
+
+[Service]
+EnvironmentFile=%h/.config/aif-pedalboard/audio-interface.env
+Environment=XDG_CONFIG_HOME=%h/.config/carla-aif-pedalboard
+Environment=JACK_NO_START_SERVER=1
+ExecStart=/usr/bin/python3 -I -u %h/.local/lib/aif-pedalboard/board.py engine
+ExecStartPost=/usr/bin/python3 -I %h/.local/lib/aif-pedalboard/board.py boot
+ExecStopPost=/usr/bin/rm -f %t/aif-pedalboard-board.json
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=aif-pedalboard.service

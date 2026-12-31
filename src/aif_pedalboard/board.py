@@ -1,0 +1,1663 @@
+import select
+import re
+import os,sys,time,json,fcntl,subprocess as sp,socket,tempfile
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from threading import Lock
+os.environ["LC_ALL"]="C"
+home=Path.home()
+cfg=home/'.config/aif-pedalboard/board.json'
+pedal_presets_file=cfg.with_name('pedal-presets.json')
+runtime=Path('/run/user')/str(os.getuid())
+live=runtime/'aif-pedalboard-board.json'
+entry=Path(__file__).resolve()
+blocks=['wah','loop1','loop2','nam','cab','reverb']
+def read(p):return json.loads(p.read_text())
+def save(p,data):
+    with tempfile.NamedTemporaryFile('w',dir=p.parent,delete=False) as f:
+        json.dump(data,f,ensure_ascii=False,indent=2)
+    os.replace(f.name,p)
+def number(n):
+    if type(n)!=int or not 1<=n<=128:raise ValueError('Preset number must be between 1 and 128')
+    return str(n)
+def check(p):
+    p.setdefault('loops',{})
+    if not isinstance(p['loops'],dict):raise ValueError('Loop settings must be an object')
+    for key in ('loop1','loop2'):
+        value=p['loops'].setdefault(key,{'mode':'insert','mix':0.5,'return_invert':False})
+        if (not isinstance(value,dict) or set(value)!={'mode','mix','return_invert'} or
+            value['mode'] not in ('insert','send_thru','parallel_mix') or
+            type(value['mix']) not in (int,float) or not 0<=value['mix']<=1 or
+            type(value['return_invert']) is not bool):
+            raise ValueError('Invalid loop settings: '+key)
+    if 'fx' in p and (not isinstance(p['fx'],dict) or set(p['fx']) not in (set(defaults),set(defaults)|{'cab'}) or not all(isinstance(n,str) and n for n in p['fx'].values())):raise ValueError('Invalid FX settings')
+    if set(p)-{'fx','model','ir','revIR','knobs','loops'}!=set('name ch1 ch2 order enabled'.split()) or type(p['name'])!=str or not 1<=len(p['name'].strip())<=48:raise ValueError('Check the preset name and fields')
+    if any(p[k] not in ('fx','mute','thru') for k in ('ch1','ch2')) or any(type(p.get(k,''))!=str for k in ('ir','model','revIR')):raise ValueError('Invalid input settings')
+    if not isinstance(p.get('knobs',{}),dict) or any(not isinstance(v,dict) for v in p.get('knobs',{}).values()):raise ValueError('Invalid pedal settings')
+    if sorted(p['order'])!=sorted(blocks) or p['order'][-1]!='reverb' or set(p['enabled'])!=set(blocks) or not all(type(x)==bool for x in p['enabled'].values()):raise ValueError('Invalid pedal order or duplicate blocks')
+def init():
+    if cfg.exists():
+        bank=read(cfg)
+        for p in bank.values():
+            if 'input' in p:
+                i=p.pop('input')
+                p['ch'+str(i)]='fx'
+                p['ch'+str(3-i)]=p.pop('other')
+            check(p)
+        save(cfg,bank)
+        return
+    bank={}
+    for pc,item in read(cfg.with_name('presets.json'))['presets'].items():
+        p=dict(name=item['name'],ch1='fx',ch2='mute',order=blocks,enabled={k:k!='loop2' and (k!='loop1' or item['loop']) for k in blocks})
+        check(p)
+        bank[number(int(pc)+1)]=p
+    if '1' not in bank:raise ValueError('Preset 1 is required')
+    save(cfg,bank)
+cap=lambda i:'system:capture_'+str(i)
+out=lambda i:'system:playback_'+str(i)
+rev='TooB Convolution Reverb (Stereo):'
+pairs={
+       'loop1':(out(3),cap(3)),'loop2':(out(4),cap(4)),
+       'nam':('TooB Neural Amp Modeler:In','TooB Neural Amp Modeler:Out'),
+       'cab':('TooB Cab IR:In','TooB Cab IR:Out')}
+main={out(1),out(2)}
+sends={out(3),out(4)}
+import xml.etree.ElementTree as ET
+defaults={'wah':'ZynAlienWah','reverb':'TooB Convolution Reverb (Stereo)'}
+CAB='TooB Cab IR'
+def slots(p):
+    return dict({'cab':CAB,**defaults},**p.get('fx',{}))
+fixed={'TooB Neural Amp Modeler','TooB Cab IR'}
+catalog={}
+inventory=runtime/'aif-pedalboard-plugins.json'
+def names_in_project():
+    root=ET.parse(home/'default-jack2.carxp')
+    return {e.text for e in root.findall('.//Plugin/Info/Name')+root.findall('.//Plugin/Name') if e.text} | set(defaults.values())
+def ports_for(flags):
+    fn=api('get_ports',c.POINTER(S),P,S,S,c.c_ulong)
+    ptr=fn(client,None,b'^32 bit float mono audio$',flags)
+    result={}
+    if ptr:
+        try:
+            i=0
+            while ptr[i]:
+                name=ptr[i].decode()
+                result.setdefault(name.split(':',1)[0],[]).append(name)
+                i+=1
+        finally:release(ptr)
+    return result
+def discover():
+    peers(cap(1))
+    ins,outs=ports_for(1),ports_for(2)
+    choices=names_in_project()-fixed-{'system','BluetoothBridge','Carla'}
+    return {n:[ins[n],outs[n]] for n in sorted(choices) if n in ins and n in outs and 1<=len(ins[n])<=2 and 1<=len(outs[n])<=2}
+def configure(cat):
+    global catalog,src,dst
+    catalog=cat
+    src={cap(1),cap(2)}|{b for a,b in set(pairs.values())|extra}|{x for i,o in cat.values() for x in o}
+    dst=main|{a for a,b in set(pairs.values())|extra}|{x for i,o in cat.values() for x in i}
+    src|={f'AIFPBLoopDSP:loop{i}_{port}' for i in (1,2) for port in ('send','out')}
+    dst|={f'AIFPBLoopDSP:loop{i}_{port}' for i in (1,2) for port in ('in','return')}
+def scan():
+    cat=discover()
+    configure(cat)
+    if not inventory.exists() or read(inventory)!=cat:save(inventory,cat)
+def boot():
+    live.unlink(missing_ok=True)
+    (runtime/'aif-pedalboard-active.json').unlink(missing_ok=True)
+    previous=None
+    for _ in range(160):
+        try:
+            if not ready.exists():raise RuntimeError('starting')
+            pool=read(ready)
+            scan()
+            choose(pool,match(pool,pool['base']))
+            graph()
+            if previous==catalog:break
+            previous=catalog
+        except RuntimeError:previous=None
+        time.sleep(.4)
+    else:raise RuntimeError('Carla ports unavailable')
+    time.sleep(2)
+    action(dict(op='select',n=1,fallback=True))
+    time.sleep(1)
+    action(dict(op='select',n=1,fallback=True))
+def plan(p):
+    check(p)
+    result={(cap(i),x) for i in (1,2) if p['ch'+str(i)]=='thru' for x in main}
+    signals=[cap(i) for i in (1,2) if p['ch'+str(i)]=='fx']
+    fx=slots(p)
+    chosen=[fx[k] for k in fx if p['enabled'][k]]
+    if len(set(chosen))!=len(chosen):raise ValueError('A plugin cannot be used in more than one slot')
+    if fx['reverb']==CAB:raise ValueError('Use Cab IR in FX1 or FX2')
+    if not signals:return result
+    for n in chosen:
+        if n!=CAB and n not in catalog:raise ValueError('FX is not loaded: '+n)
+    # Stereo links. Two instrument inputs are a mono mix, not an L/R pair.
+    stereo=False
+    for k in p['order']:
+        if not p['enabled'][k]:continue
+        if k in ('loop1','loop2'):
+            i=1 if k=='loop1' else 2
+            result.update((signal,f'AIFPBLoopDSP:loop{i}_in') for signal in signals)
+            result.add((f'AIFPBLoopDSP:loop{i}_send',out(i+2)))
+            if p['loops'][k]['mode']!='send_thru':
+                result.add((cap(i+2),f'AIFPBLoopDSP:loop{i}_return'))
+            signals=[f'AIFPBLoopDSP:loop{i}_out']
+            stereo=False
+            continue
+        if k in fx and fx[k]!=CAB:
+            inputs,outputs=catalog[fx[k]]
+        else:
+            a,b=pairs['cab' if k in fx else k]
+            inputs,outputs=[a],[b]
+        if stereo:
+            result.update(zip(signals,inputs))
+        else:
+            result.update((a,b) for a in signals for b in inputs)
+        signals=outputs
+        stereo=len(outputs)==2
+    if stereo:result.update(zip(signals,[out(1),out(2)]))
+    else:result.update((a,b) for a in signals for b in main)
+    return result
+import ctypes as c
+lib=c.CDLL('libjack.so.0')
+P,S,I=c.c_void_p,c.c_char_p,c.c_int
+def api(name,result,*args):
+    f=getattr(lib,'jack_'+name)
+    f.restype,f.argtypes=result,args
+    return f
+open_client=api('client_open',P,S,I,P)
+close_client=api('client_close',I,P)
+port=api('port_by_name',P,P,S)
+get_links=api('port_get_all_connections',c.POINTER(S),P,P)
+release=api('free',None,P)
+shutdown=api('on_shutdown',None,P,P,P)
+client=None
+dead=False
+retry=0
+@c.CFUNCTYPE(None,P)
+def lost(_):
+    global dead
+    dead=True
+def peers(name):
+    global client,dead,retry
+    if dead:
+        if client: close_client(client)
+        client=None
+        dead=False
+    if not client:
+        if time.monotonic()<retry: raise RuntimeError('Waiting for JACK')
+        retry=time.monotonic()+2
+        client=open_client(b'aif-pedalboard-route',1,None)
+        if not client: raise RuntimeError('JACK unavailable')
+        shutdown(client,lost,None)
+    p=port(client,name.encode())
+    if not p: raise RuntimeError(name)
+    ptr=get_links(client,p)
+    result=set()
+    if ptr:
+        try:
+            i=0
+            while ptr[i]:
+                result.add(ptr[i].decode())
+                i+=1
+        finally: release(ptr)
+    return result
+add=api('connect',I,P,S,S)
+remove=api('disconnect',I,P,S,S)
+def graph():
+    edges=set()
+    for b in dst:
+        incoming=peers(b)
+        if b not in main and incoming-src:raise RuntimeError('Unexpected existing connection: '+b+str(incoming-src))
+        edges.update((a,b) for a in incoming&src)
+    for a in src:
+        unmanaged=peers(a)-dst
+        if unmanaged:raise RuntimeError('Unexpected unmanaged connection: '+a+' -> '+', '.join(sorted(unmanaged)))
+    return edges
+def change(old,new):
+    # Open both sends before rewiring, restore sends last.
+    for a,b in sorted(old-new,key=lambda x:x[1] not in sends):
+        if remove(client,a.encode(),b.encode()):raise RuntimeError('Failed to disconnect: '+b)
+    for a,b in sorted(new-old,key=lambda x:x[1] in sends):
+        if add(client,a.encode(),b.encode()):raise RuntimeError('Failed to connect: '+b)
+    if graph()!=new:raise RuntimeError('Route verification failed')
+def set_loop_dsp(p):
+    payload=''.join(f"{i} {p['loops'][f'loop{i}']['mode']} {p['loops'][f'loop{i}']['mix']:.6f} {int(p['loops'][f'loop{i}']['return_invert'])}\n" for i in (1,2)).encode()
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:sock.sendto(payload,('127.0.0.1',38865))
+def route(p):
+    new=plan(p)
+    old=graph()
+    set_loop_dsp(p)
+    try:change(old,new)
+    except Exception:
+        try:change(graph(),set())
+        finally:live.unlink(missing_ok=True)
+        raise
+def preview_loops(values):
+    if not isinstance(values,dict) or not values or set(values)-{'loop1','loop2'}:
+        raise ValueError('Invalid loop preview')
+    with (runtime/'aif-pedalboard-loop.lock').open('a') as f:
+        fcntl.flock(f,fcntl.LOCK_EX)
+        current=read(live)['preset']
+        p=dict(current)
+        p['loops']={k:dict(v) for k,v in current.get('loops',{}).items()}
+        for key,value in values.items():
+            if (not isinstance(value,dict) or set(value)!={'mode','mix','return_invert'} or
+                value['mode'] not in ('insert','send_thru','parallel_mix') or
+                type(value['mix']) not in (int,float) or not 0<=value['mix']<=1 or
+                type(value['return_invert']) is not bool):
+                raise ValueError('Invalid loop preview: '+key)
+            p['loops'][key]=dict(value)
+        check(p)
+        old=graph();new=plan(p)
+        set_loop_dsp(p)
+        try:change(old,new)
+        except Exception:
+            try:change(graph(),old)
+            finally:set_loop_dsp(current)
+            raise
+baseproject=home/'default-jack2.carxp'
+generated=home/'aif-pedalboard-generated.carxp'
+wanted=runtime/'aif-pedalboard-wanted.json'
+ready=runtime/'aif-pedalboard-loaded.json'
+tags={'model':'http://two-play.com/plugins/toob-nam#modelFile','ir':'http://two-play.com/plugins/toob-cab-ir#impulseFile'}
+dirs={'model':home/'Carla/TooB Neural Amp Modeler','ir':home/'Carla/TooB Cab IR'}
+tags['revIR']='http://two-play.com/plugins/toob-impulse#impulseFile'
+dirs['revIR']=home/'Carla/TooB Convolution Reverb (Stereo)'
+asset_root=Path(os.environ.get('AIFPB_ASSET_DIR','/var/lib/aif-pedalboard/assets')).expanduser()
+asset_dirs={'model':asset_root/'NeuralAmpModels','ir':asset_root/'CabIR','revIR':asset_root/'ReverbImpulseFiles'}
+def files(allow_factory=()):
+    # Keep Factory IRs out of the general IR picker unless already referenced.
+    # NAM files under NeuralAmpModels are all available, including Factory Models.
+    allow_factory={os.path.realpath(value) for value in allow_factory if value}
+    result={}
+    for key,folder in dirs.items():
+        suffix='.nam' if key=='model' else '.wav'
+        roots=[folder,home/'Carla'/('Models' if key=='model' else 'IR'),asset_dirs[key]]
+        if key=='revIR':roots=[folder,home/'Carla/ReverbIR',asset_dirs[key]]
+        if key=='ir':roots.append(Path('/usr/lib/lv2/ToobAmp.lv2/impulseFiles/CabIR'))
+        choices={}
+        if key=='model':roots=[roots[2],roots[1],roots[0]]
+        for root in roots:
+            if not root.is_dir():continue
+            for path in root.rglob('*'):
+                if path.suffix.lower()!=suffix or not path.is_file():continue
+                real=path.resolve()
+                factory=bool({'Factory Models','Factory IRs'} & (set(path.parts)|set(real.parts)))
+                if key!='model' and factory and str(real) not in allow_factory:continue
+                if path.name.startswith('aif-pedalboard-') and path.is_symlink():continue
+                label=path.relative_to(root).as_posix()
+                if key=='model' and root!=roots[0]:label='~/Carla/'+root.name+'/'+label
+                choices.setdefault(str(real),label)
+        result[key]=choices
+    return result
+import math
+from functools import lru_cache
+def lv_ranges():
+    # Run in an isolated process. Only read LV2 metadata, never instantiate plugins.
+    L=c.CDLL('liblilv-0.so.0')
+    def fn(name,r,*args):
+        f=getattr(L,'lilv_'+name); f.restype=r;f.argtypes=args;return f
+    world=fn('world_new',P)()
+    if not world:return {}
+    fn('world_load_all',None,P)(world)
+    pool=fn('world_get_all_plugins',P,P)(world)
+    uri=fn('new_uri',P,P,S)
+    lookup=fn('plugins_get_by_uri',P,P,P)
+    count=fn('plugin_get_num_ports',c.c_uint,P)
+    get=fn('plugin_get_port_by_index',P,P,c.c_uint)
+    symbol=fn('port_get_symbol',P,P,P)
+    string=fn('node_as_string',S,P)
+    istype=fn('port_is_a',c.c_bool,P,P,P)
+    has=fn('port_has_property',c.c_bool,P,P,P)
+    ranges=fn('plugin_get_port_ranges_float',None,P,P,P,P)
+    control,inp,tog,integer=[uri(world,b'http://lv2plug.in/ns/lv2core#'+t) for t in (b'ControlPort',b'InputPort',b'toggled',b'integer')]
+    info={}
+    for elem in ET.parse(baseproject).findall('.//Plugin/Info'):
+        u=elem.findtext('URI')
+        if not u or elem.findtext('Type')!='LV2':continue
+        node=uri(world,u.encode())
+        plugin=lookup(pool,node) if node else None
+        if not plugin:continue
+        n=count(plugin)
+        a,b=(c.c_float*n)(),(c.c_float*n)()
+        ranges(plugin,a,b,None)
+        info[u]={}
+        for i in range(n):
+            port=get(plugin,i)
+            if not istype(plugin,port,control) or not istype(plugin,port,inp):continue
+            name=string(symbol(plugin,port)).decode()
+            if math.isfinite(a[i]) and math.isfinite(b[i]) and a[i]<b[i]:
+                info[u][name]=[float('%.7g'%a[i]),float('%.7g'%b[i]),bool(has(plugin,port,tog) or has(plugin,port,integer))]
+    return info
+@lru_cache(maxsize=2)
+def metadata(stamp):
+    try:return json.loads(sp.check_output([sys.executable,'-I',str(entry),'ranges'],timeout=8,stderr=sp.DEVNULL))
+    except Exception:return {}
+def describe(root):
+    limits=metadata(baseproject.stat().st_mtime_ns)
+    result={}
+    for plugin in root.findall('Plugin'):
+        name=plugin.findtext('Info/Name')
+        data=plugin.find('Data')
+        if not name or data is None:continue
+        controls={}
+        for host,label in [('DryWet','Dry / Wet'),('Volume','Volume')]:
+            value=float(data.findtext(host,'1'))
+            controls[host]=[label,value,0,max(1,value),False]
+        u=plugin.findtext('Info/URI','')
+        for par in data.findall('Parameter'):
+            try:v=float(par.findtext('Value'))
+            except (ValueError,TypeError):continue
+            if not math.isfinite(v):continue
+            sym=par.findtext('Symbol','')
+            key='p:'+(sym or par.findtext('Index',''))
+            bounds=limits.get(u,{}).get(sym)
+            if not bounds and name=='ZynAlienWah' and 0<=v<=127:bounds=[0,127,True]
+            if not bounds:continue
+            label=par.findtext('Name') or sym
+            if sym:label+=' · '+sym
+            controls[key]=[label,v,*bounds]
+        result[name]=controls
+    return result
+def write_knobs(root,knobs):
+    if not knobs:return
+    schema=describe(root)
+    for name,changes in knobs.items():
+        plugins=[x for x in root.findall('Plugin') if x.findtext('Info/Name')==name]
+        if len(plugins)!=1:raise ValueError('Cannot identify pedal: '+name)
+        data=plugins[0].find('Data')
+        for key,value in changes.items():
+            if key not in schema[name]:raise ValueError('Unsupported parameter: '+key)
+            label,base,lo,hi,integer=schema[name][key]
+            if type(value) not in (int,float) or not lo<=value<=hi or (integer and not float(value).is_integer()):raise ValueError('Out of range: '+label)
+            if key in ('DryWet','Volume'):
+                field=data.find(key)
+                if field is None:
+                    field=ET.Element(key);data.insert(1,field)
+            else:
+                field=next(x.find('Value') for x in data.findall('Parameter') if 'p:'+(x.findtext('Symbol') or x.findtext('Index',''))==key)
+            field.text=format(value,'.10g')
+def store_pedal_preset(req):
+    plugin=req.get('plugin');name=req.get('name');op=req.get('action')
+    if not isinstance(plugin,str) or not isinstance(name,str) or not name.strip() or len(name.strip())>48:
+        raise ValueError('Enter a pedal preset name')
+    name=name.strip()
+    schema=describe(ET.parse(baseproject).getroot())
+    if plugin not in schema:raise ValueError('Unknown pedal: '+plugin)
+    bank=read(pedal_presets_file) if pedal_presets_file.exists() else {}
+    if not isinstance(bank,dict):raise ValueError('Pedal preset file is invalid')
+    rows=bank.setdefault(plugin,{})
+    if not isinstance(rows,dict):raise ValueError('Pedal preset list is invalid')
+    if op=='save':
+        values=req.get('values')
+        if not isinstance(values,dict) or set(values)!=set(schema[plugin]):
+            raise ValueError('Pedal settings are incomplete')
+        for key,value in values.items():
+            _,_,lo,hi,integer=schema[plugin][key]
+            if (type(value) not in (int,float) or not math.isfinite(value) or not lo<=value<=hi or
+                (integer and not float(value).is_integer())):raise ValueError('Out of range: '+key)
+        rows[name]=values
+    elif op=='delete':
+        if name not in rows:raise ValueError('Pedal preset not found')
+        del rows[name]
+        if not rows:del bank[plugin]
+    else:raise ValueError('Unknown pedal preset action')
+    save(pedal_presets_file,bank)
+    return bank
+
+def selected(p):
+    sel={k:p.get(k,'') for k in tags}
+    if not sel['revIR'] or defaults['reverb'] not in slots(p).values():sel.pop('revIR')
+    active=fixed | set(slots(p).values())
+    sel['_fx']=sorted(active-fixed)
+    overrides={k:v for k,v in p.get('knobs',{}).items() if k in active and v}
+    if overrides:sel['knobs']=overrides
+    return sel
+import struct
+preload=cfg.with_name('preload.json')
+types={'model':('nam','TooB Neural Amp Modeler'),'ir':('cab','TooB Cab IR')}
+PRELOAD_FILE_LIMIT=12
+def order():
+    ids=read(preload) if preload.exists() else [1,2,3,4]
+    if not isinstance(ids,list):raise ValueError('preload.json must contain an array of preset numbers')
+    return list(dict.fromkeys(number(n) for n in ids))
+def profile(s):
+    result={}
+    for name in s.get('_fx',[]):
+        values=dict(s.get('knobs',{}).get(name,{}))
+        values.pop('DryWet',None)
+        result[name]=[s.get('revIR','') if name==defaults['reverb'] else '',values]
+    return result
+def reason(pool,s):
+    for name,(ir,_) in profile(s).items():
+        oldir,_=pool.get('profiles',{}).get(name,['',{}])
+        if oldir!=ir:return name+' IR'
+    return ''
+def combine(pool,sel,s):
+    extra={k:v for k,v in profile(s).items() if k not in pool['profiles']}
+    if not extra:return None
+    profiles={**pool['profiles'],**extra}
+    combined=dict(sel)
+    knobs=dict(sel.get('knobs',{}))
+    for name,(ir,settings) in profiles.items():
+        if settings and name not in knobs:knobs[name]=settings
+        if ir:combined['revIR']=ir
+    combined['knobs']=knobs
+    root=render(combined)
+    pool['profiles']=profiles
+    return root
+def levels(pool,s):
+    values={}
+    for name,(i,base) in pool['wet'].items():
+        v=s.get('knobs',{}).get(name,{}).get('DryWet',base)
+        if type(v) not in (float,int) or not 0<=v<=1:raise ValueError('DryWet Out of range: '+name)
+        values[str(i)]=float(v)
+    return values
+def variant(s,k):
+    return s.get(k,'')
+def match(pool,s):
+    if reason(pool,s):return None
+    result={}
+    for k in types:
+        row=next((r for r in pool[k] if r['v']==variant(s,k)),None)
+        if not row:return None
+        result[k]=row
+    return result
+def preload_reason(pool,s):
+    if not pool:return 'Carla is not ready'
+    cause=reason(pool,s)
+    if cause:return cause.replace('TooB ','')
+    for key,(_,name) in types.items():
+        if not any(row['v']==variant(s,key) for row in pool[key]):
+            return 'NAM model not preloaded' if key=='model' else 'Cab IR not preloaded'
+    return 'FX variant not loaded'
+def listing():
+    pool=read(ready) if ready.exists() else None
+    bank=read(cfg)
+    for n in sorted(set(bank)|set(order()),key=int):
+        p=bank.get(n)
+        state='Not registered' if not p else 'Loaded' if pool and match(pool,selected(p)) else 'Not loaded'
+        if state=='Not loaded' and pool:
+            sel=selected(p)
+            state+='（'+(reason(pool,sel) or 'NAM or Cab IR is not in the preload set')+'）'
+        print('*' if n in order() else ' ',n,state,p['name'] if p else '',*(Path(p.get(k,'')).name or 'Default' for k in types) if p else ())
+def generate(sel):
+    root=render(sel)
+    pool={'base':sel,'wet':{},'profiles':profile(sel)}
+    for i,plugin in enumerate(ET.parse(baseproject).getroot().findall('Plugin')):
+        name=plugin.findtext('Info/Name')
+        if name not in fixed:
+            pool['wet'][name]=[i,float(plugin.findtext('Data/DryWet','1'))]
+    plugins=root.findall('Plugin')
+    for key,(slot,name) in types.items():
+        idx,=[i for i,e in enumerate(plugins) if e.findtext('Info/Name')==name]
+        plugins[idx].find('Data/Active').text='Yes'
+        pool[key]=[dict(id=idx,name=name,v=variant(sel,key))]
+    bank=read(cfg)
+    try:ids=order()
+    except (ValueError,OSError) as e:
+        print('preload.json:',e);ids=[]
+    for n in ids:
+        if n not in bank:continue
+        s=selected(bank[n])
+        try:
+            updated=combine(pool,sel,s)
+            if updated is not None:
+                root=updated
+                for plug in root.findall('Plugin'):
+                    if plug.findtext('Info/Name') in fixed:plug.find('Data/Active').text='Yes'
+                newplugins=root.findall('Plugin')
+                for clone in plugins[len(newplugins):]:
+                    root.insert(list(root).index(newplugins[-1])+1,clone)
+                    newplugins.append(clone)
+                plugins=newplugins
+        except (ValueError,OSError) as error:
+            print('skip FX',n,error)
+        if reason(pool,s):continue
+        for key,(slot,name) in types.items():
+            rows=pool[key]
+            v=variant(s,key)
+            if len(rows)>=PRELOAD_FILE_LIMIT or any(r['v']==v for r in rows):continue
+            alias='AIFPB'+slot.upper()+str(len(rows)+1)
+            try:
+                candidate=render({key:v})
+                plug=candidate.findall('Plugin')[rows[0]['id']]
+                folder=home/'Carla'/alias
+                folder.mkdir(parents=True,exist_ok=True)
+                for data in plug.findall('Data/CustomData'):
+                    if data.findtext('Key','').split('#')[-1] not in ('modelFile','impulseFile','impulseFile2','impulseFile3'):continue
+                    value=data.findtext('Value')
+                    if not value or Path(value).is_absolute():continue
+                    srcfile=(dirs[key]/value).resolve(strict=True)
+                    if Path(value).name!=value:raise ValueError(value)
+                    link=folder/value
+                    if not link.exists():link.symlink_to(srcfile)
+                    if link.resolve()!=srcfile:raise ValueError('Unexpected file: '+value)
+            except (ValueError,OSError) as e:
+                print('skip',n,key,e);continue
+            if any(e.findtext('Info/Name')==alias for e in plugins):raise ValueError(alias)
+            plug.find('Info/Name').text=alias
+            plug.find('Data/Active').text='No'
+            root.insert(list(root).index(plugins[-1])+1,plug)
+            rows.append(dict(id=len(plugins),name=alias,v=v))
+            plugins.append(plug)
+    write_project(root)
+    return pool
+def choose(pool,rows):
+    global extra
+    extra=set()
+    for key,(slot,name) in types.items():
+        for r in pool[key]:
+            extra.add((r['name']+':In',r['name']+':Out'))
+        name=rows[key]['name']
+        pairs[slot]=(name+':In',name+':Out')
+    configure(catalog)
+extra=set()
+def osc(i,value,method="set_active",fmt="i"):
+    def string(s):
+        b=s.encode()
+        return b+bytes(4-len(b)%4)
+    msg=string('/Carla/%d/%s'%(int(i),method))+string(','+fmt)+struct.pack('>'+fmt,value)
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        sock.sendto(msg,('127.0.0.1',22752))
+def osc_parameter(plugin_id,parameter_id,value):
+    def string(s):
+        b=s.encode()
+        return b+bytes(4-len(b)%4)
+    msg=(string('/Carla/%d/set_parameter_value'%int(plugin_id))+string(',if')+
+         struct.pack('>if',int(parameter_id),float(value)))
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        sock.sendto(msg,('127.0.0.1',22752))
+def reverb_parameters(p):
+    name=defaults['reverb']
+    if name not in slots(p).values():return None
+    root=ET.parse(baseproject).getroot()
+    changes=p.get('knobs',{}).get(name,{})
+    if changes:write_knobs(root,{name:changes})
+    schema=describe(root).get(name,{})
+    for plugin_id,plugin in enumerate(root.findall('Plugin')):
+        if plugin.findtext('Info/Name')!=name:continue
+        values={}
+        for parameter in plugin.findall('Data/Parameter'):
+            idx=parameter.findtext('Index');symbol=parameter.findtext('Symbol','')
+            key='p:'+(symbol or idx or '')
+            if idx is None or key not in schema:continue
+            try:value=float(parameter.findtext('Value'))
+            except (TypeError,ValueError):continue
+            values[str(int(idx))]=[value,bool(schema[key][4])]
+        return plugin_id,values
+    return None
+def live_parameters(p,rows):
+    root=ET.parse(baseproject).getroot()
+    active=fixed | set(slots(p).values())
+    changes={name:values for name,values in p.get('knobs',{}).items() if name in active}
+    if changes:write_knobs(root,changes)
+    schema=describe(root);params={};volumes={}
+    for plugin_id,plugin in enumerate(root.findall('Plugin')):
+        name=plugin.findtext('Info/Name')
+        if name not in active:continue
+        data=plugin.find('Data')
+        if data is None:continue
+        target_id=(rows['model']['id'] if name==types['model'][1] else
+                   rows['ir']['id'] if name==types['ir'][1] else plugin_id)
+        try:volumes[str(target_id)]=float(data.findtext('Volume','1'))
+        except (TypeError,ValueError):pass
+        for parameter in data.findall('Parameter'):
+            idx=parameter.findtext('Index');symbol=parameter.findtext('Symbol','')
+            key='p:'+(symbol or idx or '')
+            if idx is None or key not in schema.get(name,{}):continue
+            try:value=float(parameter.findtext('Value'))
+            except (TypeError,ValueError):continue
+            params[f'{target_id}:{int(idx)}']=[value,bool(schema[name][key][4])]
+    return params,volumes
+def verify(pool):
+    pid=pool['pid']
+    fds=set()
+    for f in Path('/proc',str(pid),'fd').iterdir():
+        try:fds.add(os.readlink(f))
+        except FileNotFoundError:pass
+    if not any(x[1].endswith(':58E0') and 'socket:['+x[9]+']' in fds for x in (line.split() for line in Path('/proc/net/udp').read_text().splitlines()[1:])):
+        raise RuntimeError('Cannot verify Carla OSC UDP port 22752')
+def switch_pool(p,pool,rows):
+    choose(pool,rows)
+    old=graph()
+    new=plan(p)
+    active={r['id'] for r in rows.values()}
+    prev=runtime/'aif-pedalboard-active.json'
+    current=read(prev) if prev.exists() else {}
+    wet=levels(pool,selected(p))
+    params,volumes=live_parameters(p,rows)
+    marker=dict(pid=pool['pid'],ids=sorted(active),wet=wet,params=params,volumes=volumes)
+    if current==marker:return route(p)
+    verify(pool)
+    try:
+        for key in types:
+            for row in pool[key]:
+                if row['id'] not in active:osc(row['id'],0)
+        for i in active:osc(i,1)
+        previous=current.get('wet',{}) if current.get('pid')==pool['pid'] else {}
+        wet_defaults={str(plugin_id):base for _,(plugin_id,base) in pool['wet'].items()}
+        starts={i:float(previous.get(i,wet_defaults[i])) for i in wet}
+        prior_params=current.get('params',{}) if current.get('pid')==pool['pid'] else {}
+        prior_volumes=current.get('volumes',{}) if current.get('pid')==pool['pid'] else {}
+        steps=20
+        for step in range(1,steps+1):
+            ratio=step/steps
+            for i,v in wet.items():
+                start=starts[i]
+                osc(int(i),start+(v-start)*ratio,'set_drywet','f')
+            for target_key,(value,integer) in params.items():
+                start=float(prior_params.get(target_key,[value,integer])[0])
+                if integer and step<steps:continue
+                target=value if integer else start+(value-start)*ratio
+                plugin_id,parameter_id=map(int,target_key.split(':'))
+                osc_parameter(plugin_id,parameter_id,target)
+            for plugin_id,value in volumes.items():
+                start=float(prior_volumes.get(plugin_id,value))
+                osc(int(plugin_id),start+(value-start)*ratio,'set_volume','f')
+            time.sleep(.005)
+        set_loop_dsp(p)
+        change(old,new)
+        save(prev,marker)
+    except Exception:
+        try:
+            old_ids=set(current.get('ids',[])) if current.get('pid')==pool['pid'] else {r['id'] for k in types for r in pool[k][:1]}
+            for key in types:
+                for row in pool[key]:osc(row['id'],int(row['id'] in old_ids))
+            if current.get('pid')==pool['pid']:
+                for i,v in current.get('wet',{}).items():osc(int(i),float(v),'set_drywet','f')
+                for target_key,(value,_) in current.get('params',{}).items():
+                    plugin_id,parameter_id=map(int,target_key.split(':'));osc_parameter(plugin_id,parameter_id,value)
+                for i,v in current.get('volumes',{}).items():osc(int(i),float(v),'set_volume','f')
+            if live.exists():set_loop_dsp(read(live)['preset'])
+            change(graph(),old)
+        except Exception as rollback_error:
+            print('Preset switch rollback failed:',rollback_error,file=sys.stderr,flush=True)
+        raise
+
+def preview_pedal(req):
+    with (runtime/'aif-pedalboard-loop.lock').open('a') as f:
+        fcntl.flock(f,fcntl.LOCK_EX)
+        current=read(live)
+        n=int(number(req.get('n')))
+        if current.get('stamp')!=req.get('stamp') or current.get('n')!=n:
+            raise ValueError('The active preset changed; reopen the editor to preview settings')
+        name=req.get('plugin');key=req.get('key');value=req.get('value')
+        p=current['preset']
+        if not isinstance(name,str) or not isinstance(key,str):raise ValueError('Invalid pedal parameter')
+        pool=read(ready)
+        allowed=fixed | set(slots(p).values()) | set(pool.get('profiles',{}))
+        if name not in allowed:raise ValueError('This pedal is not loaded in the current preview pool')
+        rows=match(pool,selected(p))
+        if not rows:raise ValueError('This preset is not loaded yet')
+        root=ET.parse(baseproject if name in fixed else generated).getroot()
+        schema=describe(root).get(name,{})
+        if key not in schema:raise ValueError('Unknown pedal parameter')
+        _,_,lo,hi,integer=schema[key]
+        if (type(value) not in (int,float) or not math.isfinite(value) or value<lo or value>hi or
+            (integer and not float(value).is_integer())):raise ValueError('Out of range')
+        if name==types['model'][1]:plugin_id=rows['model']['id']
+        elif name==types['ir'][1]:plugin_id=rows['ir']['id']
+        else:plugin_id=None
+        plugin=next((x for i,x in enumerate(root.findall('Plugin')) if x.findtext('Info/Name')==name),None)
+        if plugin_id is None and plugin is not None:
+            plugin_id=next(i for i,x in enumerate(root.findall('Plugin')) if x.findtext('Info/Name')==name)
+        if plugin is None:raise ValueError('Pedal is not present in the active Carla project')
+        if key=='DryWet':osc(plugin_id,value,'set_drywet','f')
+        elif key=='Volume':osc(plugin_id,value,'set_volume','f')
+        else:
+            parameter=next((x for x in plugin.findall('Data/Parameter')
+                            if 'p:'+(x.findtext('Symbol') or x.findtext('Index',''))==key),None)
+            if parameter is None or parameter.findtext('Index') is None:raise ValueError('Cannot identify pedal parameter')
+            osc_parameter(plugin_id,int(parameter.findtext('Index')),value)
+
+def preview_board(req):
+    with (runtime/'aif-pedalboard-loop.lock').open('a') as f:
+        fcntl.flock(f,fcntl.LOCK_EX)
+        current=read(live)
+        n=int(number(req.get('n')))
+        if current.get('stamp')!=req.get('stamp') or current.get('n')!=n:
+            raise ValueError('The active preset changed; reopen the editor to preview pedal states')
+        enabled=req.get('enabled')
+        if not isinstance(enabled,dict) or set(enabled)!=set(blocks) or not all(type(v) is bool for v in enabled.values()):
+            raise ValueError('Invalid pedal states')
+        p=dict(current['preset']);p['enabled']=dict(enabled)
+        if 'fx' in req:p['fx']=req['fx']
+        for key in ('model','ir'):
+            if key in req:p[key]=req[key]
+        check(p)
+        pool=read(ready);rows=match(pool,selected(p))
+        if not rows:raise ValueError('The selected NAM, Cab IR, or reverb IR is not in the current preview pool')
+        switch_pool(p,pool,rows)
+
+def render(sel):
+    import hashlib
+    tree=ET.parse(baseproject)
+    root=tree.getroot()
+    write_knobs(root,sel.get('knobs',{}))
+    available=files(sel.get(k,'') for k in tags) if any(sel.get(k) for k in tags) else {}
+    for key in tags:
+        value=sel.get(key,'')
+        if not value:continue
+        if value not in available[key]:raise ValueError('File not found: '+str(value))
+        nodes=[e.find('Value') for e in root.findall('.//CustomData') if e.findtext('Key')==tags[key]]
+        if len(nodes)!=1 or nodes[0] is None:raise ValueError('Target not found in Carla settings: '+key)
+        dirs[key].mkdir(parents=True,exist_ok=True)
+        link=dirs[key]/('aif-pedalboard-'+hashlib.sha256(value.encode()).hexdigest()[:24]+Path(value).suffix)
+        if not link.is_symlink():link.symlink_to(value)
+        if link.resolve()!=Path(value):raise ValueError('Symbolic link target mismatch')
+        nodes[0].text=link.name
+    for patch in root.findall('ExternalPatchbay'):
+        for e in patch.findall('Connection'):patch.remove(e)
+    return root
+def write_project(root):
+    raw=ET.tostring(root,encoding='utf-8',short_empty_elements=False)
+    with tempfile.NamedTemporaryFile(dir=home,delete=False) as tmp:
+        tmp.write(b"<?xml version='1.0' encoding='UTF-8'?>\n<!DOCTYPE CARLA-PROJECT>\n"+raw)
+    os.replace(tmp.name,generated)
+def launch(sel):
+    pool=generate(sel)
+    child=sp.Popen(['/usr/bin/carla','--no-gui',str(generated)])
+    save(ready,dict(pool,pid=child.pid))
+    return child
+def supervise():
+    ready.unlink(missing_ok=True)
+    wanted.unlink(missing_ok=True)
+    initial=selected(read(cfg)['1'])
+    try:child=launch(initial)
+    except ValueError:
+        child=launch(dict(model='',ir=''))
+    while child.poll() is None:
+        time.sleep(.1)
+        if not wanted.exists():continue
+        sel=read(wanted)
+        wanted.unlink()
+        generate(sel)
+        ready.unlink(missing_ok=True)
+        child.terminate()
+        try:child.wait(8)
+        except sp.TimeoutExpired:child.kill();child.wait()
+        child=launch(sel)
+    sys.exit(1)
+def ensure_files(p,force=False):
+    oldpid=read(ready)["pid"] if ready.exists() else None
+    sel=selected(p)
+    if not force and ready.exists() and match(read(ready),sel):return
+    generate(sel)
+    live.unlink(missing_ok=True)
+    save(wanted,sel)
+    for _ in range(320):
+        time.sleep(.2)
+        if not wanted.exists() and ready.exists() and read(ready)["pid"]!=oldpid and match(read(ready),sel):
+            try:
+                pool=read(ready)
+                scan()
+                choose(pool,match(pool,sel))
+                graph()
+                if any(p['enabled'][k] and n!=CAB and n not in catalog for k,n in slots(p).items()):continue
+                time.sleep(.6)
+                scan()
+                return
+            except RuntimeError:pass
+    raise RuntimeError('Timed out waiting for Carla to reload')
+
+def action(req):
+    with (runtime/'aif-pedalboard-loop.lock').open('a') as f:
+        fcntl.flock(f,fcntl.LOCK_EX)
+        bank=read(cfg)
+        op=req['op']
+        if op=='preload':
+            ids=req.get('ids')
+            if not isinstance(ids,list) or len(ids)>128 or any(number(n) not in bank for n in ids) or len(set(ids))!=len(ids):
+                raise ValueError('Select unique preset numbers that are registered')
+            if req.get('before')!=[int(x) for x in order()]:raise ValueError('This was changed in another window. Reopen the editor.')
+            if req.get('reload'):
+                current=read(live)
+                k=number(current['n'])
+                p=current['preset']
+            save(preload,ids)
+            if not req.get('reload'):return
+        else:k=number(req['n'])
+        if op=='preload':pass
+        elif op=='save':
+            if bank.get(k)!=req.get('before'):raise ValueError('This was changed in another window. Reload the editor.')
+            p=req['preset']
+            check(p)
+        elif op=='select':
+            if k not in bank:raise ValueError('Not registered '+k)
+            p=bank[k]
+        elif op=='switch':
+            current=read(live)
+            if current['stamp']!=req['stamp'] or current['n']!=int(k):raise ValueError('The selected preset changed')
+            p=current['preset']
+            key=req['key']
+            if key in ('ch1','ch2'):p[key]=req['value']
+            elif key in blocks:p['enabled'][key]=req['value']
+            else:raise ValueError('Unknown operation')
+        else:raise ValueError('Unknown operation')
+        scan()
+        if req.get('fallback') and op=='select':
+            if ready.exists() and not match(read(ready),selected(p)):
+                p.pop('knobs',None)
+                p.update({key:v for key,v in read(ready)['base'].items() if key!='_fx'})
+                p.update(ch1='mute',ch2='mute')
+            missing=[k for k,n in slots(p).items() if n!=CAB and n not in catalog]
+            for slot in missing:p['enabled'][slot]=False
+        plan(p)
+        if op!='preload' and 'fx' not in (p['ch1'],p['ch2']):
+            pool=read(ready)
+            choose(pool,{k:pool[k][0] for k in types})
+            route(p)
+        else:
+            ensure_files(p,force=op=='preload')
+            pool=read(ready)
+            switch_pool(p,pool,match(pool,selected(p)))
+        save(live,dict(n=int(k),preset=p,stamp=time.time_ns().__str__()))
+        if op=='save':
+            bank[k]=p
+            save(cfg,bank)
+        print(k,p['name'])
+def find_spy():
+    rows = sp.check_output(['aseqdump','-l'],text=True,timeout=4).splitlines()
+    ids = [r.split()[0] for r in rows if r.split()[1:] == ['SPY','SPY','MIDI','1']]
+    return ids[0] if len(ids)==1 else None
+
+def listen(p, address, delay):
+    pending = None
+    buf = b''
+    check = time.monotonic()+5
+    while True:
+        now = time.monotonic()
+        if pending is not None and now >= due:
+            try:
+                apply(pending)
+            except Exception as error:
+                print(error, file=sys.stderr)
+            pending = None
+        if now >= check:
+            if find_spy()!=address:
+                return
+            check = now+5
+        end = check if pending is None else min(check,due)
+        if not select.select([p.stdout],[],[],max(0,end-time.monotonic()))[0]:
+            continue
+        data = os.read(p.stdout.fileno(),8192)
+        if not data:
+            return
+        *lines, buf = (buf+data).split(b'\n')
+        for line in lines:
+            m = re.search(rb'Program change\s+0,\s*program\s+(\d+)',line)
+            if m:
+                pending = int(m[1])
+                due = time.monotonic()+delay
+
+def apply(pc):
+    if str(pc+1) in read(cfg):action(dict(n=pc+1,op='select'))
+    else:print('SPY: preset is not registered',pc+1,flush=True)
+def midi():
+    delay=float(read(cfg.with_name('presets.json')).get('wait_ms',50))/1000
+    while True:
+        addr=find_spy()
+        if addr:
+            print('SPY connected',addr,flush=True)
+            with sp.Popen(['stdbuf','-oL','aseqdump','-p',addr],stdout=sp.PIPE) as p:
+                try:listen(p,addr,delay)
+                finally:
+                    if p.poll() is None:p.terminate()
+        time.sleep(2)
+def project_assets():
+    result={}
+    try:
+        root=ET.parse(baseproject)
+        for k,tag in tags.items():
+            v=next((x.findtext('Value') for x in root.findall('.//CustomData') if x.findtext('Key')==tag),None)
+            if v:
+                file=(dirs[k]/v).resolve()
+                result[k]=dict(path=str(file),label=file.name if file.is_file() else 'Missing: '+file.name)
+    except (OSError,ET.ParseError,RuntimeError):pass
+    return result
+def state():
+    bank=read(cfg)
+    try:pool=read(ready)
+    except FileNotFoundError:pool=None
+    loaded=[];load_reasons={}
+    for k,v in bank.items():
+        if pool and match(pool,selected(v)):loaded.append(int(k))
+        else:load_reasons[k]=preload_reason(pool,selected(v))
+    return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=read(cfg),live=read(live) if live.exists() else None,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {})
+class Handler(BaseHTTPRequestHandler):
+    def log_request(self,*a):pass
+    def reply(self,obj,code=200):
+        raw=page.encode() if obj is None else json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header('Content-Type',('text/html' if obj is None else 'application/json')+'; charset=utf-8')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Frame-Options','DENY')
+        self.send_header('Content-Length',str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+    def valid(self):
+        return self.headers.get('Host','') in [h+s for h in ('carla.local','localhost','127.0.0.1') for s in ('',':8080')]
+    def do_GET(self):
+        if not self.valid():return self.send_error(403)
+        if self.path=='/':return self.reply(None)
+        if self.path=='/files':
+            referenced=(p.get(k,'') for p in read(cfg).values() for k in tags)
+            return self.reply(dict(files(referenced),controls=describe(ET.parse(baseproject).getroot())))
+        if self.path=='/status':return self.reply(state())
+        if self.path!='/events':return self.send_error(404)
+        self.send_response(200)
+        self.send_header('Content-Type','text/event-stream')
+        self.send_header('Cache-Control','no-cache')
+        self.end_headers()
+        last=None
+        beat=0
+        try:
+            while True:
+                key=tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in (live,cfg,preload))
+                if key!=last or time.monotonic()>beat:
+                    self.wfile.write(b'data: refresh\n\n')
+                    self.wfile.flush()
+                    last=key
+                    beat=time.monotonic()+12
+                time.sleep(.09)
+        except OSError:pass
+    def do_POST(self):
+        if not self.valid() or self.path not in ('/apply','/preview-loop','/preview-pedal','/preview-board','/pedal-presets') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
+        try:
+            self.connection.settimeout(6)
+            size=int(self.headers.get('Content-Length','0'))
+            if not 1<=size<=65536:raise ValueError('Invalid size')
+            req=json.loads(self.rfile.read(size))
+            if self.path=='/preview-loop':preview_loops(req.get('loops'))
+            elif self.path=='/preview-pedal':preview_pedal(req)
+            elif self.path=='/preview-board':preview_board(req)
+            elif self.path=='/pedal-presets':return self.reply(dict(pedalPresets=store_pedal_preset(req)))
+            else:action(req)
+            self.reply(state())
+        except Exception as e:self.reply(dict(error=str(e)),409)
+page=r'''
+<!doctype html><html lang=en><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>AIF Pedalboard</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1024px;background:#101418;color:#f2f6f7;font:15px system-ui;padding:14px}header,.bar,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{justify-content:space-between;color:#90a4ad;font:bold 13px monospace;letter-spacing:2px}button,input,select{border:1px solid #37434d;font:inherit;font-weight:600;background:#202830;color:inherit;border-radius:9px;min-height:43px;padding:8px 12px;max-width:100%}button{cursor:pointer;touch-action:manipulation}button:disabled{opacity:.35}button:active{transform:scale(.96)}button.active,.go{color:#092621;background:#79e5c2;border-color:transparent}h1{font-size:23px;margin:10px 0}small{color:#a3b6bf}#rack,#editrack{display:grid;grid-template-columns:repeat(6,1fr);gap:7px;margin:12px 0}.pedal{border-top:4px solid var(--t);background:#242c34;border-radius:10px;min-width:0;padding:6px;text-align:center}.pedal button{width:100%;padding:4px;font-size:14px}.pedal .lit{background:var(--t);color:#111923}.ar{display:flex;gap:4px;margin-top:5px}.ar button{min-width:0;padding:0}#bank{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:6px;margin:10px 0}#bank button{text-align:left;font-size:14px;overflow-wrap:anywhere}#bank b{display:block;font:700 13px monospace}#hint{color:#ffcb86;min-height:20px;margin:6px 0}#name{flex:1;min-width:100px}#num{width:83px}hr{border:0;border-top:1px solid #364048;margin:14px 0}#title{overflow-wrap:anywhere}label{display:flex;align-items:center;gap:6px}#editrack .pedal:last-child{display:grid;align-content:center}
+@media(max-width:650px){#rack,#editrack{grid-template-columns:repeat(3,1fr)}body{padding:10px}.bar{gap:5px}button,select{padding:6px 9px}#bank{grid-template-columns:1fr 1fr}}
+#channels,#edchannels{column-gap:32px;row-gap:18px;margin-block:12px}
+:is(#channels,#edchannels) .row{display:grid;grid-template-columns:38px repeat(3,1fr);gap:5px;flex:1 1 320px;font:bold 14px system-ui}
+button[data-mode]{padding:6px 4px;letter-spacing:.02em}
+button.active[data-mode=fx]{background:#65e4a3;color:#082319}
+button.active[data-mode=thru]{background:#78bdff;color:#071e35}
+button.active[data-mode=mute]{background:#ff8186;color:#350a10}
+@media(max-width:380px){:is(#channels,#edchannels) .row{font-size:12px}}
+dialog{background:#161e25;border:1px solid #43515f;border-top:4px solid var(--accent);color:white;border-radius:15px;width:min(660px,96vw);padding:14px;max-height:94dvh}dialog::backdrop{background:#000b}dialog header{position:sticky;top:-14px;background:#161e25;z-index:2;padding:6px 0;color:var(--accent);letter-spacing:0}dialog header span{max-width:72%}.param{display:grid;grid-template-columns:1fr 1fr 98px 44px;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #354452;font-size:14px}.param input{min-width:0;width:100%;padding:3px;accent-color:var(--accent)}.param span{overflow-wrap:anywhere}.pedal .settings{margin-top:5px;border:0;background:#182129;color:#b7cadb;min-height:36px;font-size:13px}@media(max-width:550px){.param{grid-template-columns:1fr 90px 44px}.param span{grid-column:1/-1}}
+.param.toggle-param{grid-template-columns:minmax(0,1fr) 44px 44px}.param.toggle-param input{width:22px;height:22px;justify-self:center}
+.param.disabled-param>span,.param.disabled-param>small{color:#707985}.param.disabled-param input{opacity:.28;filter:grayscale(1)}.param.disabled-param{color:#707985}
+.pedal-preset-manager{display:grid;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid #354452}.pedal-preset-row{display:flex;align-items:center;gap:7px;min-width:0}.pedal-preset-row select,.pedal-preset-row input{flex:1;min-width:0}.pedal-preset-row button{min-height:38px;padding:5px 10px;white-space:nowrap}.pedal-preset-note{color:#ffca81;min-height:0}
+@media(max-width:550px){.param.toggle-param{grid-template-columns:minmax(0,1fr) 44px 44px}.pedal-preset-row{flex-wrap:wrap}.pedal-preset-row select,.pedal-preset-row input{flex-basis:100%}}
+:root{color-scheme:dark;--green:#63e6aa;--blue:#76baff;--red:#ff8186}
+body{background:#101216;max-width:1460px;padding:0 clamp(10px,2vw,32px) 16px;color:#edf1f5}
+[hidden]{display:none!important}
+.mast{height:60px;border-bottom:1px solid #31363d;letter-spacing:1px}
+.mast strong{font:900 19px system-ui;color:white}.mast i{color:var(--green);font:900 26px monospace;vertical-align:middle}.mast small{font:600 12px monospace;letter-spacing:2px}
+#conn{color:var(--green);font-size:12px}
+#hint{position:fixed;z-index:9;top:6px;left:50%;transform:translateX(-50%);background:#493319;padding:10px;border-radius:8px;pointer-events:none}#hint:empty{display:none}
+#play{display:grid;grid-template-columns:minmax(0,1fr) clamp(204px,22vw,290px);gap:22px}
+.top{min-height:74px;flex-wrap:nowrap}.top h1{flex:1;font-size:24px}.top button{font-size:13px;white-space:nowrap}
+aside{border-left:1px solid #32363c;padding:60px 0 16px 18px;height:auto;min-height:0;margin-top:-60px;display:flex;flex-direction:column;position:sticky;top:0;align-self:stretch}
+aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
+#bank{display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;margin:0;gap:6px;padding:2px}
+#bank button{display:grid;grid-template-columns:38px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;background:#1b1f25;border:1px solid #2a3039;padding:9px 8px;gap:3px 7px;min-height:70px;line-height:1.2}
+#bank button span{grid-column:2;grid-row:1;display:block;min-width:0;overflow-wrap:anywhere;white-space:normal}
+#bank b{grid-column:1;grid-row:1/3;align-self:center;font:700 16px monospace;color:#92a0af;text-align:center}
+#bank small{grid-column:2;grid-row:2;display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px/1.1 monospace;letter-spacing:.2px}
+#bank .active{background:#19342d;border-color:#56ce9c;color:white}
+#bank .active b,#bank .active small{color:var(--green)}
+#openbank,#closebank{display:none}
+.stage{position:relative;isolation:isolate;background:radial-gradient(#303641 .8px,transparent 1px) 0 0/16px 16px,#161a20;border:1px solid #30353e;border-radius:16px;padding:18px 4% 16px;margin-bottom:12px;container-type:inline-size}
+.wires{position:absolute;inset:0;pointer-events:none;z-index:-1}
+#channels,#edchannels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px;margin:0!important}
+:is(#channels,#edchannels) .row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:8px;background:#20262e;border:1px solid #3a414c;border-radius:11px;font:700 12px monospace}
+.row strong{grid-column:1/-1;letter-spacing:1px;padding:2px 4px 5px}
+.row button{font:700 clamp(10px,1.6cqw,13px) monospace;min-height:37px;background:#13181e;color:#afbac7;padding:0;letter-spacing:0}
+#rack,#editrack{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:54px 5%;margin:54px 0 40px}
+.pedal{position:relative;display:flex!important;flex-direction:column;border:1px solid #343a43;background:#191d23;box-shadow:0 4px 0 #0b0e12;border-radius:12px;text-align:left;padding:0;color:#9aa3ad}
+.pedal:not(.on){filter:saturate(.55)}.pedal:not(.on) .face{opacity:.62}
+.pedal.on{border-color:var(--t);background:linear-gradient(135deg,color-mix(in srgb,var(--t) 23%,#1b1f26),#202630);box-shadow:0 0 0 1px color-mix(in srgb,var(--t) 35%,transparent),0 5px 0 #0b0e12,0 0 18px color-mix(in srgb,var(--t) 16%,transparent);color:#f1f5f7}
+.pedal .face{display:flex;flex-direction:column;align-items:start;text-align:left;flex:1;border:none;background:none;padding:14px;gap:7px;min-height:148px;overflow:hidden}
+.face strong{font-size:clamp(16px,2.6cqw,22px);letter-spacing:-.5px}
+.face span{font-size:13px;font-weight:500;color:#c5ced8;overflow-wrap:anywhere;white-space:pre-line}
+.face span.io{font-size:11px;line-height:1.2;letter-spacing:-.2px}
+.face small{font:700 11px monospace;letter-spacing:1px;display:flex;align-items:center;gap:7px;margin-top:auto}
+.face small:before{content:'';width:8px;height:8px;border-radius:50%;background:#717983}
+.on .face small:before{background:var(--t);box-shadow:0 0 9px var(--t)}
+.on .face small,.on .face svg{color:var(--t)}
+.face svg{color:#8994a1;width:28px;height:23px}
+.pedal .settings{position:absolute;right:3px;top:2px;margin:0;width:42px;height:42px;background:transparent;color:#c7d0da;font:22px system-ui}
+.ar{margin:0 4px 4px}.ar button{font-size:12px}
+.foot{display:flex;justify-content:space-between;align-items:center}.foot b{width:30%;background:#232a33;border:1px solid #485464;text-align:center;padding:12px 0;border-radius:10px;font:700 14px monospace}
+.foot small{color:var(--green);font:11px monospace}.foot em{color:var(--blue);font-style:normal}.foot u{color:var(--red);text-decoration:none}
+#editor{max-width:1000px;margin:auto}#editor label,#original{min-width:0;max-width:100%}
+#editor .stage{margin:16px 0}
+@media(max-width:900px){#play{gap:10px;grid-template-columns:minmax(0,1fr) 177px}aside{padding-left:7px}#bank button{grid-template-columns:30px minmax(0,1fr);padding:8px 5px;min-height:66px}#bank b{font-size:14px}#bank button span{font-size:13px}#bank small{font-size:10px}}
+@media(max-width:740px){#play{display:block}aside{display:none;position:fixed;inset:0 0 0 auto;width:min(84vw,320px);z-index:5;background:#14181e;height:100dvh;margin:0;padding:12px;box-shadow:0 0 0 100vw #0009}aside.open{display:flex}#openbank,#closebank{display:block}.top h1{font-size:17px}.top button{font-size:12px;padding:5px}.mast{height:46px}.top{min-height:60px}}
+@container(max-width:625px){
+ #channels,#edchannels{gap:10px}
+ :is(#channels,#edchannels) .row{padding:4px;gap:2px}
+ .row button{font-size:clamp(8px,2.55cqw,11px);letter-spacing:-.4px;padding:0}
+ .pedal .face{padding:8px 6px;min-height:145px;gap:6px}
+ .face span{font-size:11px;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+ .face svg{width:21px}.pedal .settings{right:0;top:0;width:34px;font-size:19px}
+ .foot small{font-size:clamp(8px,2.6cqw,11px);letter-spacing:-.4px}.foot b{font-size:11px}
+ #rack,#editrack{margin:44px 0 34px;row-gap:44px}.ar{gap:2px}.ar button{font-size:11px}
+}
+.ar button{white-space:nowrap;padding:0;font-size:clamp(10px,2.5cqw,13px)}
+@container(max-width:360px){.ar{margin-inline:0;gap:0}.ar button{font-size:9px;letter-spacing:-.6px}}
+#edit{font:23px system-ui;min-width:44px;height:44px;padding:0}
+.foot small{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:68%}
+.foot b{display:grid;gap:3px}.foot b span{font:10px monospace;color:var(--green)}
+.face .io{font:10px monospace;color:#b6c9cf}
+.top h1{min-width:0}
+ .foot small{align-items:center;line-height:1.25}
+.foot small>*{display:inline-flex;align-items:center;gap:4px;font:inherit}
+.foot .mono:before,.foot .stereo:before{content:"";width:12px;border-top:2px solid currentColor}
+.foot .stereo:before{height:3px;border-bottom:2px solid currentColor}
+#manage{margin:0 0 10px;font-size:13px}
+#pooldlg{--accent:var(--green);width:min(480px,95vw)}
+#poolrows{max-height:49dvh;overflow:auto;margin:12px 0}
+.entry{display:flex;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid #37434d}
+.entry label{display:flex;align-items:center;gap:8px;flex:1 1 150px;min-width:0}
+.entry label span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.entry input{accent-color:var(--green);width:19px;flex:none;margin:2px}
+.entry button{padding:4px;width:36px;flex:none}
+.entry small{flex:0 1 145px;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:right;font-size:11px;white-space:nowrap}
+.entry .yes{color:var(--green)}
+#poolmsg{color:#ffca81;font-size:13px;min-height:22px}
+</style>
+<header class="mast"><strong><i>≋</i> AIF Pedalboard <small>Pedalboard</small></strong><span id="conn">CONNECTING</span></header>
+<div id="hint" role="status"></div>
+<main id="play">
+<article><div class="bar top"><h1 id="title">—</h1><button id="edit" aria-label="Edit or duplicate" title="Edit or duplicate">⚙︎</button><button id="openbank">☰ Presets</button></div>
+<div class="stage"><div class="bar" id="channels"></div><div id="rack"></div><div class="foot"><b>OUT 1 / 2</b><small><span class="mono">MONO</span><span class="stereo">STEREO</span><em>● BYPASS</em><u>⊥ MUTE</u></small></div></div>
+<small>Loop mix and phase changes can be auditioned in the editor. Save and apply stores them in the preset.</small></article>
+<aside><header>PRESETS <span id="count"></span><button id="closebank">Close</button></header><button id="manage">Preload presets</button><div id="bank"></div></aside></main>
+<section id="editor" hidden>
+<h1>Edit preset</h1><label>Copy from<select id="original"></select></label>
+<div class="bar"><label>Preset #<input id="num" type=number min=1 max=128></label><input id="name" maxlength=48 aria-label="Preset name"></div>
+
+<small>Setting both inputs to EFFECT mixes them into the same effect chain.</small>
+<div class="bar" style="margin:8px 0"><label id="namfolder">NAM</label><label>Model<select id="model" style="max-width:min(310px,72vw)"></select></label><label>Cab IR<select id="ir" style="max-width:min(310px,72vw)"></select></label></div>
+<small>Preloaded NAM and Cab IR files switch quickly. Other selections restart Carla.</small>
+<div class="bar" style="margin-top:9px"><label>FX1<select id="fx1" style="max-width:255px"></select></label><label>FX2<select id="fx2" style="max-width:255px"></select></label><label>FX3<select id="fx3" style="max-width:255px"></select></label></div>
+<small>Stereo is preserved when the next enabled input has two channels. Mono inputs receive output 1 only. A plugin cannot be enabled in two slots at once.</small>
+<div class="stage"><div id="edchannels"></div><div id="editrack"></div><div class="foot"><b>OUT 1 / 2</b><small><span class="mono">MONO</span><span class="stereo">STEREO</span><em>● BYPASS</em><u>⊥ MUTE</u></small></div></div>
+<small>Pedal on/off and parameter changes preview live when editing the active preset. Back restores the sound; Save and apply keeps the changes. ← Next moves toward the output; Previous → moves toward the input. FX3 stays last. Saving to another number overwrites that preset with a copy.</small>
+<hr><div class="bar"><button id="cancel">Back</button><button id="save" class="go">Save and apply</button></div></section>
+<select hidden id="revIR"></select><dialog id="pooldlg"><header>Preload presets<button id="poolclose">Close</button></header>
+<small>Items are prioritized from top to bottom. Up to twelve distinct NAM models and twelve distinct Cab IRs can be preloaded, including the current preset. Presets sharing files use the same slots. FX parameter values are changed live and do not use extra plugin slots. A different reverb IR may need another instance; its reason is shown beside the preset.</small>
+<div id="poolrows"></div><div id="poolmsg" role="status"></div>
+<div class="bar"><button id="poolstore">Save only</button><button class="go" id="poolreload">Save and reload</button></div>
+<small>Save only takes effect the next time Carla starts or reloads. Audio will stop briefly during reload.</small></dialog>
+<dialog id="pedal"><header><span id="pedaltitle"></span><button class="go" onclick="document.getElementById('pedal').close()">Done</button></header><small id="pedalhelp"></small><div id="controls"></div></dialog>
+<script>
+const $=id=>document.getElementById(id), names={wah:'FX1',loop1:'Loop1 CH3',loop2:'Loop2 CH4',nam:'NAM',cab:'FX2',reverb:'FX3'},colors={wah:'#e2baff',loop1:'#ffbd7e',loop2:'#ffbd7e',nam:'#79e5c2',cab:'#98c6ff',reverb:'#a7b4ff'};
+let data,draft,snapshot,busy=false,tick=0,events,loopPreviewTimer,loopPreviewQueue=Promise.resolve(),pedalPreviewTimer,pedalPreviewQueue=Promise.resolve(),pedalPreviewOriginal=new Map(),pedalPreviewPending=new Map(),boardPreviewTimer,boardPreviewQueue=Promise.resolve(),boardPreviewPending=null,boardPreviewTouched=false,compareBypassKey=null;
+function press(b,fn){
+ b.onpointerdown=e=>{if(e.isPrimary&&!e.button&&!b.disabled)fn()};
+ b.onclick=e=>{if(!e.detail)fn()}
+}
+function btn(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
+function pedalName(k){
+ return ({nam:'TooB Neural Amp Modeler',cab:'TooB Cab IR',...draft.fx})[k]
+}
+function folders(sel){
+ const box=el('select','');box.setAttribute('aria-label','NAM folder');
+ box.style.cssText='width:100%;max-width:320px';
+ const opts=Array.from(sel.options);
+ sel.allOptions=opts;
+ const dir=o=>{const path=assets.model[o.value||data.project?.model?.path]||'';
+ return path.slice(0,Math.max(0,path.lastIndexOf('/')))};
+ const dirs=new Set();
+ for(const o of opts){
+ let d=dir(o);
+ while(d){dirs.add(d);d=d.slice(0,Math.max(0,d.lastIndexOf('/')))}
+ }
+ box.add(new Option('NeuralAmpModels / All folders','*'));
+ box.add(new Option('NeuralAmpModels / Root folder',''));
+ for(const d of [...dirs].sort())box.add(new Option(d,d));
+ box.onchange=()=>{
+ const d=box.value,now=sel.value;
+ const items=opts.filter(o=>d==='*'||dir(o)===d||(d&&dir(o).startsWith(d+'/')));
+ sel.replaceChildren();
+ if(!items.some(o=>o.value===now)){
+ const a=new Option(items.length?'Select a model…':'No matches',now);a.disabled=true;sel.add(a)
+ }
+ for(const o of items)sel.add(o);
+ sel.value=now
+ };
+ return box
+}
+function pedalPresetManager(k,name,fields){
+ const box=el('section','');box.className='pedal-preset-manager';
+ box.append(el('strong','Pedal presets'));
+ const saved=data.pedalPresets?.[name]||{},names=Object.keys(saved).sort((a,b)=>a.localeCompare(b));
+ const picker=document.createElement('select');picker.setAttribute('aria-label','Saved pedal preset');
+ picker.add(new Option(names.length?'Select a saved setting…':'No saved settings yet',''));
+ for(const n of names)picker.add(new Option(n,n));
+ const load=btn('Load',()=>{
+  const values=saved[picker.value];if(!values)return;
+  draft.knobs??={};const overrides={};
+  for(const [id,[,base]] of Object.entries(fields)){if(values[id]!==base)overrides[id]=values[id];schedulePedalPreview(name,id,values[id]??base,base)}
+  if(Object.keys(overrides).length)draft.knobs[name]=overrides;else delete draft.knobs[name];
+  openPedal(k)
+ });
+ const remove=btn('Delete',async()=>{
+  if(!picker.value||!confirm('Delete pedal preset “'+picker.value+'”?'))return;
+  try{
+   const r=await fetch('/pedal-presets',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify({action:'delete',plugin:name,name:picker.value})});
+   const d=await r.json();if(!r.ok)throw Error(d.error||'Communication error');
+   data.pedalPresets=d.pedalPresets||{};openPedal(k)
+  }catch(e){note.textContent=e.message}
+ });
+ load.disabled=remove.disabled=!names.length;
+ const choose=el('div','');choose.className='pedal-preset-row';choose.append(picker,load,remove);box.append(choose);
+ const title=document.createElement('input');title.type='text';title.maxLength=48;title.placeholder='Name this setting';title.setAttribute('aria-label','Pedal preset name');
+ const saveButton=btn('Save current settings',async()=>{
+  const presetName=title.value.trim();if(!presetName){note.textContent='Enter a name for this pedal preset.';return}
+  if(saved[presetName]&&!confirm('Overwrite pedal preset “'+presetName+'”?'))return;
+  const values=Object.fromEntries(Object.entries(fields).map(([id,[,base]])=>[id,draft.knobs?.[name]?.[id]??base]));
+  try{
+   const r=await fetch('/pedal-presets',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify({action:'save',plugin:name,name:presetName,values})});
+   const d=await r.json();if(!r.ok)throw Error(d.error||'Communication error');
+   data.pedalPresets=d.pedalPresets||{};title.value='';openPedal(k)
+  }catch(e){note.textContent=e.message}
+ });
+ const saveRow=el('div','');saveRow.className='pedal-preset-row';saveRow.append(title,saveButton);box.append(saveRow);
+ const note=el('small','');note.className='pedal-preset-note';box.append(note);
+ return box
+}
+function openPedal(k){
+ const modal=$('pedal'),body=$('controls'),name=pedalName(k);
+ $('pedaltitle').textContent=names[k]+' / '+name;
+ $('pedalhelp').textContent=(k==='loop1'||k==='loop2')?'Changes are auditioned immediately. Back discards them; Save and apply stores them in the preset.':'Changes preview immediately when the pedal is available in the current preview pool. Use Bypass for comparison to A/B the sound. Back restores the previous sound.';
+ modal.style.setProperty('--accent',colors[k]);body.replaceChildren();
+ if(k!=='loop1'&&k!=='loop2'){
+  if(compareBypassKey!==null&&compareBypassKey!==k)compareBypassKey=null;
+  const row=el('label','Bypass for comparison');row.className='param toggle-param';
+  const compare=document.createElement('input');compare.type='checkbox';compare.checked=compareBypassKey===k;compare.setAttribute('aria-label','Bypass for comparison');
+  compare.onchange=()=>{compareBypassKey=compare.checked?k:null;scheduleBoardPreview()};row.append(compare);body.append(row)
+ }
+ if(k==='loop1'||k==='loop2'){
+  draft.loops??={};draft.loops[k]??={mode:'insert',mix:.5,return_invert:false};
+  const cfg=draft.loops[k];
+  const mode=document.createElement('select');
+  mode.add(new Option('Insert — send out, use return','insert'));
+  mode.add(new Option('Parallel Mix — blend original and return','parallel_mix'));
+  mode.add(new Option('Send + Thru — send out, original continues','send_thru'));
+  mode.value=cfg.mode;mode.setAttribute('aria-label','Loop mode');
+  const modeRow=el('label','Mode');modeRow.className='param';modeRow.append(mode);body.append(modeRow);
+  const mixRow=el('div','');mixRow.className='param';
+  const mixLabel=el('span','Dry / RETURN mix');
+  const mix=document.createElement('input');mix.type='range';mix.min=0;mix.max=100;mix.step=1;mix.value=Math.round(cfg.mix*100);mix.setAttribute('aria-label','Return blend');
+  const mixNum=document.createElement('input');mixNum.type='number';mixNum.min=0;mixNum.max=100;mixNum.step=1;mixNum.value=mix.value;mixNum.setAttribute('aria-label','Return blend percent');
+  mixRow.append(mixLabel,mix,mixNum,el('span','%'));body.append(mixRow);
+  body.append(el('small','0% = original only · 100% = RETURN only'));
+  const phaseRow=el('label','Invert return phase');phaseRow.className='param';
+  const phase=document.createElement('input');phase.type='checkbox';phase.checked=cfg.return_invert;phase.setAttribute('aria-label','Invert return phase');phaseRow.append(phase);body.append(phaseRow);
+  const update=()=>{const parallel=mode.value==='parallel_mix',phaseDisabled=mode.value==='send_thru';mix.disabled=mixNum.disabled=!parallel;phase.disabled=phaseDisabled;mixRow.classList.toggle('disabled-param',!parallel);phaseRow.classList.toggle('disabled-param',phaseDisabled);cfg.mode=mode.value;cfg.mix=Number(mixNum.value)/100;cfg.return_invert=phase.checked;scheduleLoopPreview(k,cfg)};
+  mode.onchange=update;
+  mix.oninput=()=>{mixNum.value=mix.value;update()};
+  mixNum.oninput=()=>{if(mixNum.validity.valid&&mixNum.value!==''){mix.value=mixNum.value;update()}};
+  phase.onchange=update;update();
+  if(!modal.open)modal.showModal();return
+ }
+ const key=({nam:'model',cab:'fx2',wah:'fx1',reverb:'fx3'})[k];
+ const picker=$(key).cloneNode(true);
+ if(k==='nam'&&$(key).allOptions){
+ const master=$(key),previous=master.value;
+ master.replaceChildren(...master.allOptions);master.value=previous;
+ $('namfolder').querySelector('select').value='*';
+ picker.replaceChildren(...master.allOptions.map(o=>o.cloneNode(true)))
+ }
+ picker.removeAttribute('id');picker.value=$(key).value;
+ picker.style.maxWidth='100%';picker.style.width='100%';
+ picker.onchange=()=>{$(key).value=picker.value;$(key).dispatchEvent(new Event('change'));openPedal(k)};
+ if(k==='nam')body.append(folders(picker));
+ body.append(picker);
+ if(name==='TooB Cab IR'){
+ const ir=$('ir').cloneNode(true);ir.removeAttribute('id');ir.value=$('ir').value;
+ ir.style.width='100%';ir.onchange=()=>{$('ir').value=draft.ir=ir.value};
+ body.append('Cab IR',ir)
+ }
+ if(name==='TooB Convolution Reverb (Stereo)'){
+ const ir=$('revIR').cloneNode(true);ir.removeAttribute('id');ir.hidden=false;ir.value=$('revIR').value;
+ ir.style.width='100%';ir.onchange=()=>{$('revIR').value=draft.revIR=ir.value};
+ body.append('Reverb IR',ir)
+ }
+ const val=draft.knobs?.[name]||{};
+ const fields=assets.controls[name]||{};
+ for(const [id,[label,base,min,max,integer]] of Object.entries(fields)){
+ const row=document.createElement('div');row.className='param';
+ const text=el('span',label),current=val[id]??base;
+ const percent=!integer&&min===0&&max===1,toggle=integer&&min===0&&max===1,whole=!percent&&!toggle;
+ if(percent)text.textContent+=' (%)';
+ const set=x=>{
+ if(!Number.isFinite(x)||x<min||x>max||(integer&&!Number.isInteger(x)))return;
+ draft.knobs??={};draft.knobs[name]??={};
+ if(x===base)delete draft.knobs[name][id];else draft.knobs[name][id]=x;
+ if(!Object.keys(draft.knobs[name]).length)delete draft.knobs[name];
+ schedulePedalPreview(name,id,x,base);
+ };
+ const reset=btn('↺',()=>{delete draft.knobs?.[name]?.[id];schedulePedalPreview(name,id,base,base);openPedal(k)});reset.title='Restore default value';
+ if(toggle){
+  row.classList.add('toggle-param');
+  const input=document.createElement('input');input.type='checkbox';input.checked=Number(current)>=.5;input.setAttribute('aria-label',label);
+  input.onchange=()=>set(input.checked?1:0);
+  row.append(text,input,reset)
+ }else{
+  const slider=document.createElement('input'),num=document.createElement('input');
+  slider.type='range';num.type='number';
+  const display=x=>percent?Math.round(x*100):whole?Math.round(x):x,raw=x=>percent?Number(x)/100:Number(x);
+  const wholeMin=whole?Math.ceil(min):min,wholeMax=whole?Math.floor(max):max,wholeFits=!whole||wholeMin<=wholeMax;
+  for(const f of [slider,num]){f.min=percent?0:whole&&wholeFits?wholeMin:min;f.max=percent?100:whole&&wholeFits?wholeMax:max;f.step=percent||integer||whole&&wholeFits?'1':'any';f.value=display(current);f.setAttribute('aria-label',text.textContent)}
+  slider.oninput=()=>{num.value=slider.value;set(raw(slider.value))};
+  num.oninput=()=>{if(num.validity.valid&&num.value!==''){slider.value=num.value;set(raw(num.value))}};
+  num.onchange=()=>{num.value=display(draft.knobs?.[name]?.[id]??base);slider.value=num.value};
+  row.append(text,slider,num,reset)
+ }
+ body.append(row)
+ }
+ if(Object.keys(fields).length)body.append(pedalPresetManager(k,name,fields));
+ if(!modal.open)modal.showModal()
+}
+
+const icons={wah:'M1 12Q5 -6 10 12T19 12T29 12',loop1:'M3 12V4H25V19H4M10 14L4 19L10 24',loop2:'M3 12V4H25V19H4M10 14L4 19L10 24',nam:'M2 14V8M8 20V2M14 17V6M20 21V3M26 14V8',cab:'M4 2H25V22H4ZM21 12A6.5 6.5 0 1 1 8 12A6.5 6.5 0 1 1 21 12',reverb:'M2 4V20M8 2V22M14 5V19M20 7V17M26 9V15'};
+function pedalIcon(k,label,p){
+ if(k==='loop1'||k==='loop2'){
+  const mode=p.loops?.[k]?.mode;
+  if(mode==='parallel_mix')return 'M2 12H8M8 12V4H20V12M8 12V20H20V12M20 12H28';
+  if(mode==='send_thru')return 'M2 12H8M8 12V4H27M8 12V20H27';
+  return icons[k]
+ }
+ const n=(label||'').toLowerCase();
+ if(/cab|impulse|speaker/.test(n))return icons.cab;
+ if(/reverb|delay|echo/.test(n))return icons.reverb;
+ if(/chorus|flanger|phaser|wah|vibrato/.test(n))return icons.wah;
+ if(/compress|gate|limiter|level/.test(n))return 'M3 3H27V22H3ZM7 17L11 13L14 16L20 8L24 12';
+ if(/drive|distort|fuzz|amp|saturat/.test(n))return 'M2 18L6 18L9 7L12 20L16 4L19 18L22 10L25 18L28 18';
+ return icons[k]||icons.wah
+}
+const el=(tag,text)=>{const x=document.createElement(tag);x.textContent=text;return x};
+function buses(p){
+ const names={wah:'ZynAlienWah',cab:'TooB Cab IR',reverb:'TooB Convolution Reverb (Stereo)',nam:'TooB Neural Amp Modeler',...p.fx};
+ const sizes=p.order.map(k=>data.plugins?.[names[k]]?.map(v=>v.length)||[1,1]);
+ let next=2;
+ const result=[];
+ for(let i=5;i>=0;--i){
+  const [ins,outs]=sizes[i],on=p.enabled[p.order[i]];
+  const pair=on&&outs===2&&next===2;
+  result[i]={ins,outs,pair,on};
+  if(on)next=ins
+ }
+ let lr=false;
+ for(const r of result){
+  r.inLR=lr;
+  if(r.on)lr=r.pair;
+  r.lr=lr
+ }
+ return result
+}
+function rack(p,editing){
+ const root=$(editing?'editrack':'rack');root.replaceChildren();
+ p.order.forEach((k,i)=>{
+ const box=el('div',''),on=p.enabled[k];box.className='pedal'+(on?' on':'');box.style.setProperty('--t',colors[k]);
+ box.style.gridColumn=3-i%3;box.style.gridRow=1+Math.floor(i/3);
+ const label=({cab:'TooB Cab IR',wah:'ZynAlienWah',reverb:'TooB Convolution Reverb (Stereo)',...p.fx})[k];
+ const key=k==='nam'?'model':label==='TooB Cab IR'?'ir':label==='TooB Convolution Reverb (Stereo)'?'revIR':null;
+ const file=key?(p[key]||data.project?.[key]?.label||'Not selected'):'';
+ const ports=data.plugins?.[label];
+ const bus=buses(p)[i];
+ const channelName=n=>n===1?'Mono':n===2?'Stereo':n+' channels';
+ const info=channelName(bus.ins)+' in → '+channelName(bus.outs)+' out'+(!on?(bus.lr?' · L/R bypass':' · Bypass'):bus.pair?' · L/R':bus.outs===2?' · OUT 1 only':'');
+ const mix=p.knobs?.[label]?.DryWet;
+ const loopCfg=p.loops?.[k],loopMode=loopCfg?.mode==='send_thru'?'Send + Thru':loopCfg?.mode==='parallel_mix'?'Parallel Mix':'Insert';
+ const desc=k.startsWith('loop')?'CH'+(k==='loop1'?3:4)+' · '+loopMode+(loopCfg?.mode==='parallel_mix'?' · '+Math.round(loopCfg.mix*100)+'%'+(loopCfg.return_invert?' · Phase inverted':''):''): [(label||'').replace(/^TooB /,''),file.split('/').pop(),mix!=null?'Wet '+Math.round(100*mix)+'%':''].filter(Boolean).join('\n');
+ const b=btn('',null);b.className='face';b.title=desc;b.setAttribute('aria-pressed',on);
+ b.innerHTML='<svg viewBox="0 0 30 25" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="'+pedalIcon(k,label,p)+'"/></svg>';
+ const io=el('span',info);io.className='io';b.append(el('strong',names[k].split(' CH')[0]),io,el('span',desc),el('small',on?'ON':'OFF'));
+ if(editing)b.onclick=()=>{p.enabled[k]=!on;rack(p,true);scheduleBoardPreview()};
+ else press(b,()=>switcher(k,!on));
+ box.append(b);
+ const gear=btn('⚙︎',async()=>{if(!editing && !(await beginEdit()))return;openPedal(k)});
+ gear.setAttribute('aria-label',names[k]+' settings');gear.className='settings';box.append(gear)
+ if(editing&&i<5){
+ const ar=el('div','');ar.className='ar';
+ for(const d of [1,-1]){
+ const a=btn(d<0?'Previous →':'← Next',()=>{const j=i+d;[p.order[i],p.order[j]]=[p.order[j],p.order[i]];rack(p,true)});
+ a.disabled=i+d<0||i+d>=5;ar.append(a)}
+ box.append(ar)}
+ root.append(box)})
+ schedule()
+}
+let frame;
+function schedule(){cancelAnimationFrame(frame);frame=requestAnimationFrame(draw)}
+function draw(){
+ const edit=!$('editor').hidden,p=edit?draft:data?.live?.preset;
+ const root=$(edit?'editrack':'rack'),stage=root.parentElement;
+ stage.querySelector('.wires')?.remove();
+ if(!p||!stage.clientWidth||root.children.length!==6)return;
+ const base=stage.getBoundingClientRect(),pos=e=>{const a=e.getBoundingClientRect(),x=a.left-base.left-1,y=a.top-base.top-1;return {x,y,r:x+a.width,b:y+a.height,c:x+a.width/2,m:y+a.height/2}};
+ const a=Array.from(root.children,pos),rows=Array.from(stage.querySelectorAll('.row'),pos),out=pos(stage.querySelector('.foot b'));
+ const green='#63e6aa',blue='#76baff',gray='#515b69',fx=[p.ch1,p.ch2].includes('fx'),ink=fx?green:gray;
+ const bypassRoutes=[];
+ let lines='';
+ function line(points,c,arrow=true){
+ const [x,y]=points.at(-1),[u,v]=points.at(-2),angle=Math.atan2(y-v,x-u)*180/Math.PI;
+ lines+='<polyline fill="none" stroke="'+c+'" stroke-width="2.3" stroke-linejoin="round" points="'+points.join(' ')+'"/>';
+ if(arrow)lines+='<path fill="'+c+'" transform="translate('+x+' '+y+') rotate('+angle+')" d="M0 0L-8 -4.5V4.5Z"/>'
+ }
+ rows.forEach(({c,b},i)=>{
+ const mode=p['ch'+(i+1)],h=b+10+i*8;
+ if(mode==='mute'){line([[c,b],[c,b+13]],'#ff8186',false);line([[c-7,b+13],[c+7,b+13]],'#ff8186',false)}
+ else if(mode==='fx'){let x=a[0].c+(i?7:-7);line([[c,b],[c,h],[x,h],[x,a[0].y]],green)}
+ else bypassRoutes.push({x:c,y:b})
+ });
+ if(bypassRoutes.length){
+  const trunk=out.x-14,railY=Math.max(...rows.map(r=>r.b))+18,right=Math.max(trunk,...bypassRoutes.map(r=>r.x));
+  for(const r of bypassRoutes)line([[r.x,r.y],[r.x,railY]],blue,false);
+  line([[trunk,railY],[right,railY]],blue,false);line([[trunk,railY],[trunk,out.m]],blue,false);
+  lines+='<circle cx="'+trunk+'" cy="'+railY+'" r="3.2" fill="'+blue+'"/>';
+  line([[trunk,out.m],[out.x,out.m]],blue)
+ }
+ const paths=buses(p);
+ for(let i of [0,1,3,4]){
+ const u=a[i],v=a[i+1],k=p.order[i+1];
+ if(paths[i].lr){
+ for(const dy of [-10,10])line([[u.x,u.m+dy],[v.r,v.m+dy]],ink)
+ }else if(fx&&paths[i+1].on&&paths[i+1].ins===2){
+ const j=v.r+(u.x-v.r)*.59;
+ line([[u.x,u.m],[j,u.m]],ink,false);
+ for(const dy of [-13,13])line([[j,u.m],[j,v.m+dy],[v.r,v.m+dy]],ink);
+ lines+='<circle cx="'+j+'" cy="'+u.m+'" r="3" fill="'+ink+'"/>'
+ }else line([[u.x,u.m],[v.r,v.m]],ink)
+ }
+ const y=(a[2].b+a[3].y)/2;
+ if(paths[2].lr){
+ for(const d of [-6,6])line([[a[2].c+d,a[2].b],[a[2].c+d,y-d],[a[3].c+d,y-d],[a[3].c+d,a[3].y]],ink)
+ }else if(fx&&paths[3].on&&paths[3].ins===2){
+ const j=(a[3].c+a[2].c)/2;
+ line([[a[2].c,a[2].b],[a[2].c,y],[j,y]],ink,false);
+ for(const d of [-6,6])line([[j,y],[j,y-d],[a[3].c+d,y-d],[a[3].c+d,a[3].y]],ink)
+ }else line([[a[2].c,a[2].b],[a[2].c,y],[a[3].c,y],[a[3].c,a[3].y]],ink);
+ const stereo=paths[5].lr;
+ const x=a[5].c,top=a[5].b,mid=(top+out.y)/2;
+ if(stereo){
+   for(const d of [-7,7])line([[x+d,top],[x+d,out.y]],ink)
+ }else{
+   line([[x,top],[x,mid]],ink,false);
+   for(const d of [-12,12])line([[x,mid],[x+d,mid],[x+d,out.y]],ink)
+ }
+ const labels=[];
+ if(fx)labels.push(stereo?'STEREO':'MONO × 2');
+ if([p.ch1,p.ch2].includes('thru'))labels.push('BYPASS');
+ const badge=stage.querySelector('.foot b');
+ const state=labels.join(' + ')||'MUTE';
+ if(badge.dataset.signal!==state){badge.dataset.signal=state;badge.replaceChildren('OUT 1 / 2',el('span',state))}
+ a.forEach((r,i)=>{if(!p.enabled[p.order[i]])for(const dy of (paths[i].lr?[0,5]:[0]))lines+='<path d="M'+(r.r-7)+' '+(r.b-10+dy)+'h-'+Math.max(8,r.r-r.x-70)+'" stroke="'+ink+'" stroke-width="2" stroke-dasharray="4 3"/>'});
+ stage.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" class="wires" width="100%" height="100%">'+lines+'</svg>')
+}
+const ro=new ResizeObserver(schedule);document.querySelectorAll('.stage').forEach(e=>ro.observe(e));
+const side=document.querySelector('aside');
+$('openbank').onclick=()=>{side.classList.add('open');requestAnimationFrame(focusPreset)};
+$('closebank').onclick=()=>side.classList.remove('open');
+document.addEventListener('keydown',e=>{if(e.key==='Escape')side.classList.remove('open')});
+const modes={fx:'EFFECT',thru:'BYPASS',mute:'MUTE'};
+function channels(p,edit){
+ const root=$(edit?'edchannels':'channels');root.replaceChildren();
+ for(const key of ['ch1','ch2']){
+ const row=document.createElement('div');row.className='row';row.append(el('strong','INPUT · '+key.toUpperCase()));
+ for(const [v,label] of Object.entries(modes)){
+ const b=btn(label,null);b.dataset.mode=v;b.setAttribute('aria-pressed',String(p[key]===v));b.className=p[key]===v?'active':'';
+ if(edit)b.onclick=()=>{p[key]=v;channels(p,true);schedule()};
+ else press(b,()=>switcher(key,v));
+ row.append(b)}
+ root.append(row)}
+}
+let assets,priority,prior;
+const dlg=$('pooldlg');
+function drawPool(){
+ const root=$('poolrows');root.replaceChildren();
+ const keys=Object.keys(data.bank).map(Number);
+ for(const n of [...priority,...keys.filter(n=>!priority.includes(n))]){
+ const row=el('div','');row.className='entry';
+ const pos=priority.indexOf(n),label=el('label',''),check=el('input','');
+ check.type='checkbox';check.checked=pos>=0;
+ check.onchange=()=>{if(check.checked)priority.push(n);else priority.splice(pos,1);drawPool()};
+ label.append(check,el('span',n+'　'+data.bank[n].name));
+ const loaded=data.loaded.includes(n),reason=data.loadReasons?.[n],summary=reason?reason.split(' p:')[0].split(',')[0]+' settings':'Not loaded';
+ const state=el('small',loaded?'Loaded':reason?'Not loaded · '+summary:'Not loaded');
+ state.title=reason||'';if(loaded)state.className='yes';row.append(label,state);
+ if(pos>=0)for(const dir of [-1,1]){
+ const b=btn(dir<0?'↑':'↓',()=>{const j=pos+dir;[priority[j],priority[pos]]=[priority[pos],priority[j]];drawPool()});
+ b.disabled=pos+dir<0||pos+dir>=priority.length;row.append(b)}
+ root.append(row)
+ }
+}
+$('manage').onclick=()=>{
+ prior=data.preload.slice();priority=prior.filter(n=>data.bank[n]);
+ $('poolmsg').textContent=prior.length===priority.length?'':'Unregistered presets will be skipped when saving';
+ drawPool();dlg.showModal()
+};
+$('poolclose').onclick=()=>dlg.close();
+async function storePool(reload){
+ if(busy)return;
+ if(reload&&!confirm('Carla will reload and audio will stop for a few seconds. Continue?'))return;
+ busy=true;++tick;$('poolmsg').textContent=reload?'Reloading…':'Saving…';
+ $('poolrows').inert=true;
+ for(const b of dlg.querySelectorAll('button'))b.disabled=true;
+ try{
+ const r=await fetch('/apply',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify({op:'preload',before:prior,ids:priority,reload})});
+ const d=await r.json();if(!r.ok)throw Error(d.error||'Communication error');
+ show(d);prior=d.preload.slice();priority=prior.slice();$('poolmsg').textContent=reload?'Reloaded':'Saved. Changes take effect after the next reload.'
+ }catch(e){$('poolmsg').textContent=e.message+' Close this dialog and check the settings.'}
+ finally{busy=false;$('poolrows').inert=false;for(const b of dlg.querySelectorAll('button'))b.disabled=false;drawPool();refresh()}
+}
+$('poolstore').onclick=()=>storePool(false);
+$('poolreload').onclick=()=>storePool(true);
+dlg.oncancel=e=>{if(busy)e.preventDefault()};
+
+function focusPreset(){
+ const root=$('bank'),b=root.querySelector('button.active');
+ if(b&&root.clientHeight){
+ const y=b.getBoundingClientRect().top-root.getBoundingClientRect().top;
+ if(y<0||y+b.offsetHeight>root.clientHeight)root.scrollTop+=y-root.clientHeight/2+b.offsetHeight/2
+ }
+}
+function fitPresetColumn(){
+ const aside=document.querySelector('#play aside'),main=document.querySelector('#play article');
+ if(!aside||!main)return;
+ if(window.matchMedia('(max-width:740px)').matches){aside.style.height='';return}
+ aside.style.height=Math.ceil(main.getBoundingClientRect().height+60)+'px'
+}
+if('ResizeObserver' in window){const presetColumnObserver=new ResizeObserver(fitPresetColumn);presetColumnObserver.observe(document.querySelector('#play article'))}
+window.addEventListener('resize',fitPresetColumn);
+function show(d){
+ const old=data?.live?.n,scroll=$('bank').scrollTop;
+ data=d;let l=d.live;
+ $('conn').textContent=l?'● ONLINE':'WAITING';
+ $('edit').disabled=!l;
+ $('rack').replaceChildren();
+ $('title').textContent=l?'#'+l.n+'  '+l.preset.name+(JSON.stringify(l.preset)!==JSON.stringify(d.bank[l.n])?' *':''):'Select a preset';
+ $('channels').replaceChildren();
+ if(l){rack(l.preset,false);channels(l.preset,false)}
+ $('count').textContent=Object.keys(d.bank).length; $('bank').replaceChildren();
+ for(const [n,p] of Object.entries(d.bank)){
+ let b=btn('',()=>{side.classList.remove('open');post({op:'select',n:+n})}),num=document.createElement('b');num.textContent=n.padStart(2,'0');
+ b.append(num,el('span',p.name),el('small',modes[p.ch1]+' / '+modes[p.ch2]));if(l?.n===+n)b.className='active';$('bank').append(b)}
+ $('bank').scrollTop=scroll;if(old!==l?.n)requestAnimationFrame(focusPreset)
+}
+function switcher(key,value){post({op:'switch',n:data.live.n,stamp:data.live.stamp,key,value})}
+async function refresh(){
+ const t=++tick;
+ try{const r=await fetch('/status');const d=await r.json();if(t===tick&&!busy)show(d)}
+ catch{$('conn').textContent='OFFLINE'}
+}
+async function post(x){
+ if(busy)return;busy=true;++tick;$('hint').textContent='Applying…';
+ try{
+ if(x.op==='save'){await flushPedalPreview();await flushBoardPreview()}
+ const r=await fetch('/apply',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify(x)});
+ const d=await r.json();if(!r.ok)throw Error(d.error||'Communication error');
+ if(x.op==='save'){pedalPreviewOriginal.clear();boardPreviewTouched=false}
+ show(d);$('hint').textContent='';if(x.op==='save')back()
+ }catch(e){$('hint').textContent=e.message}
+ finally{busy=false;refresh()}
+}
+$('edit').onclick=beginEdit;
+async function beginEdit(){
+ try{assets=await (await fetch('/files')).json()}catch{alert('Could not load the file list');return}
+ if(!data?.live)return;
+ snapshot=data.bank;
+ const original=$('original');original.replaceChildren(new Option('Current settings',''));
+ for(const [n,p] of Object.entries(snapshot))original.add(new Option(n+' · '+p.name,n));
+ original.onchange=()=>{compareBypassKey=null;restoreBoardPreview();restorePedalPreview();loadDraft(original.value||data.live.n,original.value?snapshot[original.value]:data.live.preset)};
+ original.onchange();return true
+}
+function loadDraft(n,item){
+ draft=JSON.parse(JSON.stringify(item));
+ $('num').value=n;$('name').value=draft.name;channels(draft,true);
+ for(const key of ['model','ir','revIR']){
+ const sel=$(key),base=data.project?.[key];sel.replaceChildren();
+ if(!draft[key])sel.add(new Option(base?.label||'Not selected',''));
+ for(const [path,name] of Object.entries(assets[key]).sort((a,b)=>a[1].localeCompare(b[1])))if(draft[key]||base?.path!==path)sel.add(new Option(name,path));
+ if(draft[key]&&!assets[key][draft[key]])sel.add(new Option('Missing: '+draft[key],draft[key]));
+ sel.value=draft[key]||'';sel.onchange=()=>{draft[key]=sel.value;rack(draft,true);if(key==='model'||key==='ir')scheduleBoardPreview()};
+ }
+ $('namfolder').replaceChildren('NAM',folders($('model')));
+ draft.fx??={wah:'ZynAlienWah',reverb:'TooB Convolution Reverb (Stereo)'};
+ draft.fx.cab??='TooB Cab IR';
+ for(const [key,id] of [['wah','fx1'],['cab','fx2'],['reverb','fx3']]){
+ const sel=$(id);sel.replaceChildren();
+ const choices={...data.plugins};if(key!=='reverb')choices['TooB Cab IR']=[['In'],['Out']];
+ for(const [n,[a,b]] of Object.entries(choices))sel.add(new Option(n+' ('+a.length+'→'+b.length+')',n));
+ if(!Object.prototype.hasOwnProperty.call(choices,draft.fx[key]))sel.add(new Option('Not loaded · '+draft.fx[key],draft.fx[key]));
+ sel.value=draft.fx[key];sel.onchange=()=>{draft.fx[key]=sel.value;rack(draft,true);scheduleBoardPreview()}
+ }
+ $('play').hidden=true;$('editor').hidden=false;rack(draft,true)
+}
+ $('pedal').onclose=()=>{const restore=compareBypassKey!==null;compareBypassKey=null;if(restore)scheduleBoardPreview();rack(draft,true)};
+function queuePedalPreview(item){
+ pedalPreviewQueue=pedalPreviewQueue.catch(()=>{}).then(async()=>{
+  await flushBoardPreview();
+  const r=await fetch('/preview-pedal',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify(item)});
+  const d=await r.json();if(!r.ok)throw Error(d.error||'Communication error');
+ }).catch(e=>{$('hint').textContent='Pedal preview failed: '+e.message});
+}
+function queueBoardPreview(item){
+ boardPreviewQueue=boardPreviewQueue.catch(()=>{}).then(async()=>{
+  const r=await fetch('/preview-board',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify(item)});
+  const d=await r.json();if(!r.ok)throw Error(d.error||'Communication error');
+ }).catch(e=>{$('hint').textContent='Pedal state preview failed: '+e.message});
+}
+function flushBoardPreview(){
+ clearTimeout(boardPreviewTimer);boardPreviewTimer=null;
+ const item=boardPreviewPending;boardPreviewPending=null;
+ if(item)queueBoardPreview(item);
+ return boardPreviewQueue;
+}
+function scheduleBoardPreview(){
+ const active=data?.live;if(!active||Number($('num').value)!==active.n)return;
+ boardPreviewTouched=true;
+ const enabled={...draft.enabled};if(compareBypassKey)enabled[compareBypassKey]=false;
+ boardPreviewPending={n:active.n,stamp:active.stamp,enabled,fx:{...draft.fx},model:draft.model||'',ir:draft.ir||''};
+ clearTimeout(boardPreviewTimer);boardPreviewTimer=setTimeout(()=>flushBoardPreview(),35)
+}
+function restoreBoardPreview(){
+ clearTimeout(boardPreviewTimer);boardPreviewTimer=null;boardPreviewPending=null;
+ const active=data?.live;if(!boardPreviewTouched||!active)return;
+ boardPreviewTouched=false;
+ queueBoardPreview({n:active.n,stamp:active.stamp,enabled:{...active.preset.enabled}})
+}
+function flushPedalPreview(){
+ clearTimeout(pedalPreviewTimer);pedalPreviewTimer=null;
+ const items=[...pedalPreviewPending.values()];pedalPreviewPending.clear();
+ for(const item of items)queuePedalPreview(item);
+ return pedalPreviewQueue;
+}
+function schedulePedalPreview(plugin,key,value,base){
+ const active=data?.live;if(!active)return;
+ const fx={wah:'ZynAlienWah',cab:'TooB Cab IR',reverb:'TooB Convolution Reverb (Stereo)',nam:'TooB Neural Amp Modeler',...(active.preset.fx||{})};
+ if(!Object.values(fx).includes(plugin))return;
+ const id=plugin+'\0'+key;
+ if(!pedalPreviewOriginal.has(id))pedalPreviewOriginal.set(id,{n:active.n,stamp:active.stamp,plugin,key,value:active.preset.knobs?.[plugin]?.[key]??base});
+ pedalPreviewPending.set(id,{n:active.n,stamp:active.stamp,plugin,key,value});
+ clearTimeout(pedalPreviewTimer);
+ pedalPreviewTimer=setTimeout(()=>{flushPedalPreview()},35)
+}
+function restorePedalPreview(){
+ clearTimeout(pedalPreviewTimer);pedalPreviewTimer=null;pedalPreviewPending.clear();
+ const items=[...pedalPreviewOriginal.values()];pedalPreviewOriginal.clear();
+ pedalPreviewQueue=pedalPreviewQueue.catch(()=>{}).then(async()=>{
+  await boardPreviewQueue;
+  for(const item of items){
+   const r=await fetch('/preview-pedal',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify(item)});
+   const d=await r.json();if(!r.ok)throw Error(d.error||'Communication error');
+  }
+ }).catch(e=>{$('hint').textContent='Could not restore pedal settings: '+e.message});
+}
+function scheduleLoopPreview(k,cfg){
+ clearTimeout(loopPreviewTimer);
+ const value={[k]:{mode:cfg.mode,mix:cfg.mix,return_invert:cfg.return_invert}};
+ loopPreviewTimer=setTimeout(()=>{
+  loopPreviewQueue=loopPreviewQueue.catch(()=>{}).then(async()=>{
+   const r=await fetch('/preview-loop',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify({loops:value})});
+   const d=await r.json();if(!r.ok)throw Error(d.error||'Communication error');
+  }).catch(e=>{$('hint').textContent='Loop preview failed: '+e.message});
+ },45)
+}
+function restoreLoopPreview(){
+ clearTimeout(loopPreviewTimer);
+ const loops=data?.live?.preset?.loops;if(!loops)return;
+ loopPreviewQueue=loopPreviewQueue.catch(()=>{}).then(async()=>{
+  const r=await fetch('/preview-loop',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify({loops})});
+  const d=await r.json();if(!r.ok)throw Error(d.error||'Communication error');
+ }).catch(e=>{$('hint').textContent='Could not restore loop preview: '+e.message});
+}
+function back(){compareBypassKey=null;restoreLoopPreview();restoreBoardPreview();restorePedalPreview();schedule();$('play').hidden=false;$('editor').hidden=true}
+$('cancel').onclick=back;
+$('save').onclick=()=>{
+ const n=+$('num').value;
+ if(!Number.isInteger(n)||n<1||n>128||!$('name').value.trim())return alert('Preset number must be 1–128 and a name is required');
+ if(snapshot[n]&&!confirm('#'+n+' '+snapshot[n].name+'  will be overwritten. Apply this preset?'))return;
+ Object.assign(draft,{name:$('name').value.trim(),model:$('model').value,ir:$('ir').value,revIR:$('revIR').value});
+ post({op:'save',n,before:snapshot[n]||null,preset:draft})
+}
+function start(){events?.close();if(document.hidden)return;events=new EventSource('/events');events.onmessage=refresh;events.onerror=()=>{$('conn').textContent='Reconnecting'};refresh()}
+window.onpageshow=start;window.onpagehide=()=>events?.close();document.onvisibilitychange=start;
+</script></html>
+'''
+if __name__=='__main__':
+    mode=sys.argv[1] if len(sys.argv)>1 else 'web'
+    if mode=='list':listing()
+    elif mode=='ranges':print(json.dumps(lv_ranges()))
+    elif mode=='init':init()
+    elif mode=='engine':supervise()
+    elif mode=='boot':boot()
+    elif mode=='midi':midi()
+    elif mode=='preset':action(dict(n=int(sys.argv[2]),op='select'))
+    elif mode=='loop':
+        l=read(live)
+        k=sys.argv[2] if len(sys.argv)>2 else 'status'
+        value=l['preset']['enabled']['loop1']
+        if k!='status':
+            value={'on':True,'off':False,'toggle':not value}[k]
+            action(dict(op='switch',key='loop1',value=value,n=l['n'],stamp=l['stamp']))
+        print('LOOP1 CH3 '+('ON' if value else 'OFF'))
+    else:
+        if os.getenv('LISTEN_PID')==str(os.getpid()) and os.getenv('LISTEN_FDS')=='1':
+            server=ThreadingHTTPServer(('',80),Handler,bind_and_activate=False)
+            server.socket.close()
+            server.socket=socket.socket(fileno=3)
+        else:server=ThreadingHTTPServer(('',8080),Handler)
+        server.serve_forever()

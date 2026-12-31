@@ -1,0 +1,11 @@
+[Unit]
+Description=AIF Pedalboard external effects loop DSP
+After=default.target
+
+[Service]
+ExecStart=%h/.local/lib/aif-pedalboard/loop-dsp
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=default.target

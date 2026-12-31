@@ -1,0 +1,18 @@
+[Unit]
+Description=AIF Pedalboard JACK2 audio engine
+Wants=aif-pedalboard-carla.service aif-pedalboard-bt.service
+Conflicts=carla-headless.service
+After=carla-headless.service
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=%h/.config/aif-pedalboard/audio-interface.env
+Environment=JACK_NO_START_SERVER=1
+ExecStartPre=/usr/bin/python3 %h/.local/lib/aif-pedalboard/start.py card
+ExecStart=/usr/bin/jackd -R -P ${AIFPB_RT_PRIORITY} -d alsa -d ${AIFPB_ALSA_DEVICE} -r ${AIFPB_SAMPLE_RATE} -p ${AIFPB_BUFFER_SIZE} -n ${AIFPB_PERIODS}
+ExecStartPost=/usr/bin/python3 %h/.local/lib/aif-pedalboard/start.py jack
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

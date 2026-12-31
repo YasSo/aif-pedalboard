@@ -1,0 +1,18 @@
+# Python and native build outputs
+__pycache__/
+*.py[cod]
+*.so
+*.o
+src/aif_pedalboard/loop-dsp
+
+# Local and machine-specific data
+.env
+.venv/
+*.carxp
+*.carxp.*
+*.wav
+*.ir
+*.nam
+
+# Finder metadata
+.DS_Store
