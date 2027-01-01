@@ -48,17 +48,19 @@ Open `Preload presets` to choose which presets load at startup. Check the preset
 
 ## Appendix: TUI and the local display
 
-Pressing `q` in the on-device TUI exits only the display program and leaves tty1 blank. To show it again over SSH, run:
+Pressing `q` in the on-device TUI exits only the display program and leaves tty2 blank. To show it again over SSH, run:
 
 ```sh
 sudo systemctl start "aif-pedalboard-display@$(id -un).service"
 ```
 
-To return tty1 to a login prompt, run:
+To return tty2 to a login prompt after exiting the TUI, run:
 
 ```sh
-sudo systemctl start getty@tty1.service
+sudo systemctl start getty@tty2.service
 ```
+
+The regular login terminal remains on tty1. Press `Ctrl` + `Alt` + `F1` on the device keyboard to switch to tty1.
 
 The audio and Web UI services keep running after the TUI exits.
 

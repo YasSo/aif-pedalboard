@@ -9,10 +9,10 @@
 1. Raspberry Pi Imager を起動し、**デバイス**で Raspberry Pi 4 を選びます。
 2. **OS** → **Raspberry Pi OS (other)** → **Raspberry Pi OS Lite (64-bit)** を選びます。デスクトップが必要な場合は **Raspberry Pi OS (64-bit)** を選びます。どちらも Trixie ベースです。
 3. **ストレージ**で書き込み先の SD カードを選びます。選択したカードの内容は消去されるため、容量とデバイスを確認します。
-4. OS カスタマイズで hostname、ユーザ名とパスワード、ロケール、ネットワーク、SSH を設定します。
+4. OS カスタマイズで hostname、ユーザ名とパスワード、ロケール、ネットワーク、SSH を設定します。hostname には `aifpb` のようなホスト名を入力します（`.local` は付けません）。Raspberry Pi Connect は任意で、AIFPB や SSH の利用に必要ありません。
 5. 設定を保存して OS を書き込み、カードを Pi に挿入して起動します。
 
-Raspberry Pi OS の現行版は Trixie ベースです。Lite はデスクトップを含まないため、ヘッドレス運用向けです。AIFPB の本体 TUI は tty1 に表示します。Lite は CLI で起動するため追加設定は不要です。デスクトップ版を選んだ場合は、TUI を表示するため起動先を CLI に変更してください。`sudo raspi-config` を実行し、`1 System Options > S5 Boot > B1 Console Text console` を選んで再起動します。デスクトップ起動のままでは、TUI が本体画面に表示されないことがあります。[Raspberry Pi の起動設定](https://www.raspberrypi.com/documentation/computers/configuration.html#boot-to-console-or-desktop)
+Raspberry Pi OS の現行版は Trixie ベースです。Lite はデスクトップを含まないため、ヘッドレス運用向けです。AIFPB の本体 TUI は tty2 に表示し、tty1 はログイン用に残します。Lite は CLI で起動するため追加設定は不要です。デスクトップ版を選んだ場合は、TUI を表示するため起動先を CLI に変更してください。`sudo raspi-config` を実行し、`1 System Options > S5 Boot > B1 Console Text console` を選んで再起動します。デスクトップ起動のままでは、TUI が本体画面に表示されないことがあります。キーボードで `Ctrl` + `Alt` + `F1` を押すと tty1 に切り替えてログインできます。[Raspberry Pi の起動設定](https://www.raspberrypi.com/documentation/computers/configuration.html#boot-to-console-or-desktop)
 
 Imager の OS 一覧は更新されることがあるため、Trixie が表示されない場合は Raspberry Pi OS の最新版を選び、リリース情報を確認してください。
 
@@ -89,7 +89,24 @@ Web UI の操作は [Web UI 操作マニュアル](web-ui-ja.md) を参照して
 
 ## OverlayFS
 
-OverlayFS は、ルートファイルシステムへの書き込みを RAM 上の一時領域に受け、再起動または電源断で破棄する機能です。書き込みが多い用途で SD カードへの書き込みを減らし、動作中に行った設定変更や一時ファイルが次回起動へ持ち越されないようにできます。予期しない電源断後も、保護対象のルートファイルシステムは起動時の状態に戻ります。ただし、OverlayFS はバックアップではなく、SD カードや本体の故障からデータを守る機能でもありません。[Raspberry Pi 公式説明](https://www.raspberrypi.com/documentation/computers/configuration.html#enable-or-disable-overlay-file-system)
+OverlayFS は、ルートファイルシステムへの書き込みを RAM 上の一時領域に受け、再起動または電源断で破棄する機能です。書き込みが多い用途で SD カードへの書き込みを減らし、動作中に行った設定変更や一時ファイルが次回起動へ持ち越されないようにできます。予期しない電源断後も、保護対象のルートファイルシステムは起動時の状態に戻ります。
+
+ペダルボードに組み込み、使用後にシャットダウンコマンドを実行せず電源を切ることがある運用では、root ファイルシステムを保護するため OverlayFS の有効化を推奨します。OS や AIFPB のプログラムを通常起動時に書き換えず、電源断後も起動可能な状態を保ちやすくします。固定運用では Boot partition の書き込み保護も `raspi-config` で有効にできます。その場合、OverlayFS の切替にも `raspi-config` を使います。ただし、OverlayFS はバックアップではなく、SD カードや本体の故障を防ぐものでもありません。また、USB ストレージや SD カード上の永続データ領域へ書き込み中に電源を切った場合、そのデータの破損や直前の変更の消失は防げません。[Raspberry Pi 公式説明](https://www.raspberrypi.com/documentation/computers/configuration.html#enable-or-disable-overlay-file-system)
+
+### 選べる運用方法
+
+SD カードの分割が必要なのは、SD カード上に OverlayFS の外へ永続データ領域を作る場合だけです。AIFPB は次の運用方法から選べます。
+
+| 運用方法 | 保護と保存の動作 | 難易度 |
+| --- | --- | --- |
+| 標準（`install.sh` 実行直後） | OverlayFS なし。root と AIFPB の設定・アセットは通常どおり SD カードへ保存されます | 初級 |
+| OverlayFS のみ有効 | root の変更は再起動後に破棄されます。プリセット変更や NAM / IR の追加は実行中にできますが、再起動後も残すことはできません | 初級 |
+| OverlayFS ＋ USB ストレージ（ペダルボード運用に推奨） | root は保護され、USB に置いた AIFPB 設定・プリセット・NAM / IR は再起動後も残せます。マウントと AIFPB の保存先を設定します | 中級 |
+| SD カードを分割して OverlayFS を有効化 | root は保護され、別パーティションに置いた AIFPB 設定・プリセット・NAM / IR は再起動後も残せます。初回起動前の設定とパーティション操作が必要です | 上級 |
+
+ここで「保護」とは root ファイルシステムの変更が再起動後に残らないことを指します。Boot partition の書き込み保護は別設定です。OverlayFS のみを使う場合も、Boot partition の保護を `raspi-config` で個別に有効化できます。`aif-pedalboard-overlay-mode on/off` を使う場合は Boot partition を書き込み可能にしておく必要があります。
+
+プリセットやモデルを変更せず、同じ構成で使う場合は OverlayFS のみでも運用できます。設定変更や追加した NAM / IR を再起動後も残す場合は、USB ストレージまたは SD カード上の別パーティションが必要です。永続領域への書き込み中は、可能な範囲で通常のシャットダウンを行ってください。
 
 ### 保護領域と永続ストレージ
 
@@ -111,17 +128,55 @@ OverlayFS は、ルートファイルシステムへの書き込みを RAM 上�
 
 現在の既定構成には、AIFPB の設定や音声アセット用の永続ストレージはありません。したがって、OverlayFS を有効にするだけでは NAM、IR、プリセットなどを永続化できません。
 
+永続領域への書き込み中に電源が切れると、書き込み対象のファイルが壊れる可能性があります。そのため、プリセットは番号ごとの小さな JSON ファイルに分け、1件の破損が他のプリセットへ広がらないようにします。設定やプリセットの書き込みでは一時ファイルを完成させてから置き換え、読み込み時に形式と内容を検証します。各プリセットには永続領域上の直前の正常コピーを保持し、さらに保護領域にある初期プリセットを最後の復旧元として使います。初期プリセットはユーザーが保存した最新の変更を含まないため、重要な設定・プリセットは別媒体にも定期的にバックアップしてください。
+
+既存の `~/.config/aif-pedalboard/board.json` は初回起動時に番号ごとのファイルへ移行し、移行先を検証した後に削除します。移行中に失敗した場合は元ファイルを残すため、再実行できます。破損したプリセットは直前のコピーから復元し、そのコピーも使えない場合は保護領域の初期プリセットへ戻します。永続ストレージや SD カード全体の故障まで防ぐものではありません。
+
 ### 有効化する前の準備
 
-`install.sh` は OverlayFS を自動で有効にしません。インストール直後に有効化すると、設定・アセットを追加しても再起動で消えるためです。また、どのパーティションや外部ストレージを永続領域にするかは、SD カード構成とユーザーの保存要件によって異なります。インストーラが保存先を決めて移動すると、既存データを隠したり、容量不足や起動時のマウント失敗を招く可能性があります。
+`install.sh` は OverlayFS を自動で有効にせず、SD カードのパーティションも変更しません。インストーラは SD カードから起動中に実行されるため、稼働中の root パーティションをオフラインで安全に縮小できません。また、どの容量を OS とデータ用に割り当てるかは、SD カードの容量と保存するモデル・IRによって異なります。
 
-永続ストレージを使わない場合は、OverlayFS を有効化しないでください。利用する場合は、次の順に作業します。
+### 初回起動前に SD カードを分割する
 
-1. OverlayFS を無効のまま `install.sh` を実行し、音声、Web UI、MIDI、Bluetooth、TUI を確認します。
-2. 永続化するデータ用の書き込み可能な別パーティションまたは外部ストレージを用意し、起動時に安定してマウントされるよう `/etc/fstab` に UUID 等で設定します。実際のデバイス名と UUID は環境ごとに異なります。
-3. `~/.config/aif-pedalboard/` と `/var/lib/aif-pedalboard/assets/` のうち残したいデータを永続領域へコピーし、元の配置先からその保存先へ bind mount または symlink で接続します。AIFPB のユーザーサービスが始まる前にマウントされることを確認します。アセットの保存先を変える場合は `audio-interface.env` の `AIFPB_ASSET_DIR` も合わせます。
-4. OverlayFS を有効にせず再起動し、設定、プリセット、モデル、IR が読み書きできることを確認します。続けて OverlayFS を有効にした状態でも再起動し、データが残ることを確認します。
-5. Raspberry Pi OS の設定を開き、`4 Performance Options > P2 Overlay File System` で Overlay File System を有効にします。Boot partition の書き込み保護は無効のままにしておきます。選択後に再起動します。
+Raspberry Pi Imager はパーティション編集 UI を持ちませんが、OS イメージを書き込んだ後、初回起動前に root の自動拡張を止めれば、Linux マシン上で先に分割できます。Trixie の初回 root 拡張は boot の `cmdline.txt` にある単独の `resize` 引数で開始されます。これを初回起動前に取り除くと、root パーティションの自動拡張を抑止できます。[Trixie の拡張処理](https://github.com/RPi-Distro/raspberrypi-sys-mods/blob/pios/trixie/initramfs-tools/scripts/local-premount/resize_early)と[削除して動作確認された例](https://github.com/RPi-Distro/raspberrypi-sys-mods/issues/103)を参照してください。
+
+1. Raspberry Pi Imager で Trixie Lite を書き込み、必要な Customisation を設定します。書き込み後、Pi で起動する前に boot ボリュームを確認します。`user-data` に hostname などの設定が書かれているか確認してください。値が見当たらない場合は、パーティション作業より先に Imager のカスタマイズ書き込みを解決します。
+2. Mac では boot ボリューム内の `cmdline.txt` を開き、単独の `resize` という語だけを削除します。ファイルは一行のままにし、`root=...` など他の引数を変更しないでください。boot ボリュームの名前は環境により異なります。`resize` が見つからない場合は、他の引数を推測で変更せず中止してください。
+3. SD カードを Linux マシンに接続し、[GParted](https://gparted.org/) を起動します。容量とデバイス名を確認して SD カードを選び、boot と root の各パーティションがマウントされていたらアンマウントします。
+4. 小さな FAT boot パーティションは変更しません。大きな ext4 root パーティションを **Partition > Resize/Move** で必要な OS 容量まで拡張または縮小します。root に残す容量は OS、AIFPB、更新用の空きも含めて決めます。次に root の後ろに残る未割当領域から新しい ext4 パーティションを作り、`AIFPB_DATA` とラベルを付けます。root の開始位置は動かさないでください。
+5. 変更を適用する前に対象が SD カードであることを再確認します。パーティション変更は起動不能やデータ損失につながる可能性があります。適用後に boot、root、data の3領域が表示されることを確認し、SD カードを安全に取り外します。[GParted の Resize/Move 手順](https://gparted.org/display-doc.php?lang=&name=help-manual)
+6. SD カードを Pi に戻して初回起動します。Imager の設定が適用されたか、指定 hostname、ユーザー、ネットワーク、SSH を確認します。hostname が `raspberrypi` のまま、または設定が全く適用されていない場合は Imager / Trixie 初回設定の問題を切り分けます。Raspberry Pi Connect は不要です。`lsblk -f` で data パーティションの UUID を確認します。
+
+   ```sh
+   lsblk -f
+   ```
+
+7. Pi 上でマウント先を作り、`/etc/fstab` に新しい領域の UUID を使った行を追加します。`<UUID>` は `lsblk -f` に表示された値へ置き換えます。
+
+   ```sh
+   sudo mkdir -p /srv/aif-pedalboard
+   sudoedit /etc/fstab
+   ```
+
+   次の1行を追加します。
+
+   ```fstab
+   UUID=<UUID>  /srv/aif-pedalboard  ext4  defaults  0  2
+   ```
+
+   保存後、マウントを確認します。
+
+   ```sh
+   sudo mount -a
+   findmnt /srv/aif-pedalboard
+   df -h /srv/aif-pedalboard
+   ```
+
+   マウントに失敗した場合は OverlayFS を有効にせず、`/etc/fstab` の UUID とファイルシステム種別を直します。`mount -a` が成功し、`findmnt` が新しいデータパーティションを示してから、AIFPB データをこの領域へ配置してください。
+
+8. `install.sh` を実行して AIFPB を導入し、`~/.config/aif-pedalboard/` と `/var/lib/aif-pedalboard/assets/` のうち保持するデータを永続領域へコピーします。元の配置先から bind mount または symlink で接続し、ユーザーサービス起動前にマウントされることを確認します。アセットの保存先を変える場合は `audio-interface.env` の `AIFPB_ASSET_DIR` も合わせます。
+9. OverlayFS を無効のまま再起動し、設定、プリセット、モデル、IR が読み書きできることを確認します。続けて OverlayFS を有効にした状態でも再起動し、データが残ることを確認します。
+10. Raspberry Pi OS の設定を開き、`4 Performance Options > P2 Overlay File System` で Overlay File System を有効にします。ここでは root OverlayFS と Boot partition の書き込み保護を別々に選べます。`aif-pedalboard-overlay-mode on/off` を使う場合は Boot partition の書き込み保護を無効にします。保護を有効にする場合は、OverlayFS の切替にも `raspi-config` を使います。選択後に再起動します。
 
 永続ストレージを構成しない簡易運用では、設定やアセットの変更を残す前に `aif-pedalboard-overlay-mode off` を実行して再起動し、変更後に OverlayFS を再び有効にしてください。
 
@@ -131,7 +186,9 @@ OverlayFS は、ルートファイルシステムへの書き込みを RAM 上�
 aif-pedalboard-overlay-mode status
 ```
 
-`aif-pedalboard-overlay-mode on` / `off` は起動設定を変更し、対話端末では再起動するか確認します。変更は再起動後に反映されます。パッケージやコードを更新するときは `off` にして再起動してから作業し、作業後に `on` に戻します。
+`aif-pedalboard-overlay-mode on` / `off` は `/boot/firmware/cmdline.txt` の起動設定を変更します。Boot partition が書き込み保護されていると変更できません。このコマンドは Boot partition の保護設定自体は切り替えません。Boot partition を保護したまま運用する場合は `raspi-config` の `4 Performance Options > P2 Overlay File System` で root OverlayFS を切り替えます。保護を使わずこのコマンドで切り替える運用では、誤操作から起動ファイルを守る効果は得られません。Boot partition の保護は、ファームウェアや起動設定を更新するときに一時的に解除して、更新後に再び有効にできます。
+
+コマンドの `on` / `off` は対話端末では再起動するか確認します。変更は再起動後に反映されます。パッケージやコードを更新するときは root OverlayFS を `off` にして再起動してから作業します。Boot partition を保護している場合、boot ファイルの更新前に `raspi-config` でも保護を解除してください。更新後、選んだ運用方法に従って保護設定を戻します。
 
 OverlayFS が有効で永続領域への接続を設定していないときは、電源断の前でも RAM 上の変更は失われます。大切なプリセットやアセットは別途バックアップしてください。
 

@@ -123,6 +123,7 @@ for name in board.py start.py display.py; do
     sudo install -m 0644 "$repo_dir/src/aif_pedalboard/$name" "$lib_dir/$name"
 done
 sudo install -m 0644 "$repo_dir/packaging/carla/default-jack2.carxp" "$share_dir/default-jack2.carxp"
+sudo install -m 0644 "$repo_dir/packaging/defaults/presets.json" "$share_dir/presets.json"
 install -m 0644 "$repo_dir/packaging/carla/default-jack2.carxp" "$config_dir/default-jack2.carxp"
 install -m 0644 "$repo_dir/packaging/defaults/presets.json" "$config_dir/presets.json"
 install -m 0644 "$repo_dir/packaging/defaults/preload.json" "$config_dir/preload.json"

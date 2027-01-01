@@ -8,6 +8,8 @@ os.environ["LC_ALL"]="C"
 home=Path.home()
 cfg=home/'.config/aif-pedalboard/board.json'
 config_dir=cfg.parent
+preset_dir=config_dir/'presets'
+builtin_presets=Path('/usr/local/share/aif-pedalboard/presets.json')
 baseproject=Path(os.environ.get('AIFPB_CARLA_PROJECT',str(config_dir/'default-jack2.carxp'))).expanduser()
 pedal_presets_file=cfg.with_name('pedal-presets.json')
 runtime=Path('/run/user')/str(os.getuid())
@@ -16,9 +18,72 @@ entry=Path(__file__).resolve()
 blocks=['wah','loop1','loop2','nam','cab','reverb']
 def read(p):return json.loads(p.read_text())
 def save(p,data):
-    with tempfile.NamedTemporaryFile('w',dir=p.parent,delete=False) as f:
-        json.dump(data,f,ensure_ascii=False,indent=2)
-    os.replace(f.name,p)
+    p.parent.mkdir(parents=True,exist_ok=True)
+    fd,name=tempfile.mkstemp(prefix='.'+p.name+'.',suffix='.tmp',dir=p.parent)
+    try:
+        with os.fdopen(fd,'w') as f:
+            json.dump(data,f,ensure_ascii=False,indent=2)
+            f.write('\n');f.flush();os.fsync(f.fileno())
+        os.replace(name,p)
+        dfd=os.open(p.parent,os.O_RDONLY)
+        try:os.fsync(dfd)
+        finally:os.close(dfd)
+    except BaseException:
+        try:os.unlink(name)
+        except FileNotFoundError:pass
+        raise
+
+def preset_path(k):return preset_dir/(number(int(k))+'.json')
+def preset_stamp():
+    if not preset_dir.exists():return ()
+    return tuple((p.name,p.stat().st_mtime_ns,p.stat().st_size) for p in sorted(preset_dir.glob('[0-9]*.json')) if re.fullmatch(r'\d+\.json',p.name))
+def validate_preset(p):
+    if not isinstance(p,dict):raise ValueError('Preset must be an object')
+    check(p)
+    return p
+def builtin_bank():
+    bank={}
+    source=builtin_presets if builtin_presets.exists() else config_dir/'presets.json'
+    for pc,item in read(source)['presets'].items():
+        p=dict(name=item['name'],ch1='fx',ch2='mute',order=blocks,enabled={k:k!='loop2' and (k!='loop1' or item['loop']) for k in blocks})
+        check(p);bank[number(int(pc)+1)]=p
+    if '1' not in bank:raise ValueError('Preset 1 is required')
+    return bank
+def load_bank():
+    if not preset_dir.exists():
+        if cfg.exists():
+            bank=read(cfg)
+            if not isinstance(bank,dict):raise ValueError('Preset bank is invalid')
+            for k,p in bank.items():validate_preset(p)
+        else:bank=builtin_bank()
+        preset_dir.mkdir(parents=True,exist_ok=True)
+        for k,p in bank.items():save(preset_path(k),p)
+    bank={}
+    for path in sorted(preset_dir.glob('[0-9]*.json')):
+        if not re.fullmatch(r'\d+\.json',path.name):continue
+        try:
+            k=number(int(path.stem));p=validate_preset(read(path))
+        except Exception as error:
+            backup=path.with_suffix(path.suffix+'.bak')
+            try:
+                p=validate_preset(read(backup));k=number(int(path.stem));save(path,p)
+                print(f'AIFPB: restored preset {k} from its previous copy: {error}',file=sys.stderr)
+            except Exception:
+                defaults=builtin_bank();k=number(int(path.stem))
+                if k not in defaults:
+                    print(f'AIFPB: skipping invalid preset file {path.name}: {error}',file=sys.stderr);continue
+                p=defaults[k];save(path,p)
+                print(f'AIFPB: restored preset {k} from the built-in default: {error}',file=sys.stderr)
+        bank[k]=p
+    if '1' not in bank:raise ValueError('Preset 1 is required')
+    return bank
+def save_preset(k,p):
+    k=number(int(k));validate_preset(p);path=preset_path(k)
+    if path.exists():
+        try:validate_preset(read(path))
+        except Exception:pass
+        else:save(path.with_suffix(path.suffix+'.bak'),read(path))
+    save(path,p)
 def number(n):
     if type(n)!=int or not 1<=n<=128:raise ValueError('Preset number must be between 1 and 128')
     return str(n)
@@ -40,21 +105,20 @@ def check(p):
 def init():
     if cfg.exists():
         bank=read(cfg)
+        if not isinstance(bank,dict):raise ValueError('Preset bank is invalid')
         for p in bank.values():
             if 'input' in p:
-                i=p.pop('input')
-                p['ch'+str(i)]='fx'
-                p['ch'+str(3-i)]=p.pop('other')
+                i=p.pop('input');p['ch'+str(i)]='fx';p['ch'+str(3-i)]=p.pop('other')
             check(p)
-        save(cfg,bank)
-        return
-    bank={}
-    for pc,item in read(cfg.with_name('presets.json'))['presets'].items():
-        p=dict(name=item['name'],ch1='fx',ch2='mute',order=blocks,enabled={k:k!='loop2' and (k!='loop1' or item['loop']) for k in blocks})
-        check(p)
-        bank[number(int(pc)+1)]=p
-    if '1' not in bank:raise ValueError('Preset 1 is required')
-    save(cfg,bank)
+        preset_dir.mkdir(parents=True,exist_ok=True)
+        for k,p in bank.items():
+            if not preset_path(k).exists():save_preset(k,p)
+        load_bank()
+        cfg.unlink()
+        dfd=os.open(config_dir,os.O_RDONLY)
+        try:os.fsync(dfd)
+        finally:os.close(dfd)
+    load_bank()
 cap=lambda i:'system:capture_'+str(i)
 out=lambda i:'system:playback_'+str(i)
 rev='TooB Convolution Reverb (Stereo):'
@@ -477,7 +541,7 @@ def preload_reason(pool,s):
     return 'FX variant not loaded'
 def listing():
     pool=read(ready) if ready.exists() else None
-    bank=read(cfg)
+    bank=load_bank()
     for n in sorted(set(bank)|set(order()),key=int):
         p=bank.get(n)
         state='Not registered' if not p else 'Loaded' if pool and match(pool,selected(p)) else 'Not loaded'
@@ -497,7 +561,7 @@ def generate(sel):
         idx,=[i for i,e in enumerate(plugins) if e.findtext('Info/Name')==name]
         plugins[idx].find('Data/Active').text='Yes'
         pool[key]=[dict(id=idx,name=name,v=variant(sel,key))]
-    bank=read(cfg)
+    bank=load_bank()
     try:ids=order()
     except (ValueError,OSError) as e:
         print('preload.json:',e);ids=[]
@@ -767,7 +831,7 @@ def launch(sel):
 def supervise():
     ready.unlink(missing_ok=True)
     wanted.unlink(missing_ok=True)
-    initial=selected(read(cfg)['1'])
+    initial=selected(load_bank()['1'])
     try:child=launch(initial)
     except ValueError:
         child=launch(dict(model='',ir=''))
@@ -808,7 +872,7 @@ def ensure_files(p,force=False):
 def action(req):
     with (runtime/'aif-pedalboard-loop.lock').open('a') as f:
         fcntl.flock(f,fcntl.LOCK_EX)
-        bank=read(cfg)
+        bank=load_bank()
         op=req['op']
         if op=='preload':
             ids=req.get('ids')
@@ -859,7 +923,7 @@ def action(req):
         save(live,dict(n=int(k),preset=p,stamp=time.time_ns().__str__()))
         if op=='save':
             bank[k]=p
-            save(cfg,bank)
+            save_preset(k,p)
         print(k,p['name'])
 def find_spy():
     rows = sp.check_output(['aseqdump','-l'],text=True,timeout=4).splitlines()
@@ -896,7 +960,7 @@ def listen(p, address, delay):
                 due = time.monotonic()+delay
 
 def apply(pc):
-    if str(pc+1) in read(cfg):action(dict(n=pc+1,op='select'))
+    if str(pc+1) in load_bank():action(dict(n=pc+1,op='select'))
     else:print('SPY: preset is not registered',pc+1,flush=True)
 def midi():
     delay=float(read(cfg.with_name('presets.json')).get('wait_ms',50))/1000
@@ -921,14 +985,14 @@ def project_assets():
     except (OSError,ET.ParseError,RuntimeError):pass
     return result
 def state():
-    bank=read(cfg)
+    bank=load_bank()
     try:pool=read(ready)
     except FileNotFoundError:pool=None
     loaded=[];load_reasons={}
     for k,v in bank.items():
         if pool and match(pool,selected(v)):loaded.append(int(k))
         else:load_reasons[k]=preload_reason(pool,selected(v))
-    return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=read(cfg),live=read(live) if live.exists() else None,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {})
+    return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=load_bank(),live=read(live) if live.exists() else None,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {})
 class Handler(BaseHTTPRequestHandler):
     def log_request(self,*a):pass
     def reply(self,obj,code=200):
@@ -960,7 +1024,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid():return self.send_error(403)
         if self.path=='/':return self.reply(None)
         if self.path=='/files':
-            referenced=(p.get(k,'') for p in read(cfg).values() for k in tags)
+            referenced=(p.get(k,'') for p in load_bank().values() for k in tags)
             return self.reply(dict(files(referenced),controls=describe(ET.parse(baseproject).getroot())))
         if self.path=='/status':return self.reply(state())
         if self.path!='/events':return self.send_error(404)
@@ -972,7 +1036,7 @@ class Handler(BaseHTTPRequestHandler):
         beat=0
         try:
             while True:
-                key=tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in (live,cfg,preload))
+                key=(live.stat().st_mtime_ns if live.exists() else 0,preset_stamp(),preload.stat().st_mtime_ns if preload.exists() else 0)
                 if key!=last or time.monotonic()>beat:
                     self.wfile.write(b'data: refresh\n\n')
                     self.wfile.flush()

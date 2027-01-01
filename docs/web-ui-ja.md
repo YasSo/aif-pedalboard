@@ -48,17 +48,19 @@ AIF Pedalboard の Web UI では、プリセットの切替、エフェクトの
 
 ## 付録: TUIと本体ディスプレイ
 
-本体ディスプレイのTUIで `q` を押すとTUIだけが終了し、tty1は空白になります。SSHから再表示するには次を実行します。
+本体ディスプレイのTUIで `q` を押すとTUIだけが終了し、tty2は空白になります。SSHから再表示するには次を実行します。
 
 ```sh
 sudo systemctl start "aif-pedalboard-display@$(id -un).service"
 ```
 
-tty1をログイン端末に戻すには次を実行します。
+TUIを終了した後、tty2をログイン端末に戻すには次を実行します。
 
 ```sh
-sudo systemctl start getty@tty1.service
+sudo systemctl start getty@tty2.service
 ```
+
+通常のログイン端末はtty1です。本体キーボードで `Ctrl` + `Alt` + `F1` を押すとtty1へ切り替えられます。
 
 音声とWeb UIのサービスはTUIを終了しても動き続けます。
 

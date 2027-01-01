@@ -2,8 +2,8 @@
 Description=AIF Pedalboard status display for %i
 Wants=user@%U.service
 After=user@%U.service systemd-user-sessions.service
-Conflicts=getty@tty1.service
-After=getty@tty1.service
+Conflicts=getty@tty2.service
+After=getty@tty2.service
 
 [Service]
 Type=simple
@@ -14,7 +14,7 @@ Environment=XDG_RUNTIME_DIR=/run/user/%U
 Environment=TERM=linux
 EnvironmentFile=%h/.config/aif-pedalboard/audio-interface.env
 WorkingDirectory=%h
-TTYPath=/dev/tty1
+TTYPath=/dev/tty2
 StandardInput=tty-force
 StandardOutput=tty
 StandardError=journal
