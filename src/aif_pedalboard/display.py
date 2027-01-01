@@ -245,9 +245,9 @@ def main(s):
         time.sleep(.5)
 def prepare(home, username):
     settings=display_settings(home)
-    subprocess.run(['/usr/bin/systemctl','stop','getty@tty2.service'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
     current=subprocess.check_output(['/usr/bin/stty','-F','/dev/tty2','size'],text=True).split()
     Path('/run/aif-pedalboard-display-'+username+'.size').write_text(' '.join(current),encoding='ascii')
+    subprocess.run(['/usr/bin/systemctl','stop','getty@tty2.service'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
     if settings['rows'] and settings['cols']:
         subprocess.run(['/usr/bin/stty','-F','/dev/tty2','rows',str(settings['rows']),'cols',str(settings['cols'])],check=True)
     subprocess.run(['/usr/bin/chvt','2'],check=True)
@@ -257,10 +257,11 @@ def restore(username):
     except (OSError,ValueError):return
     subprocess.run(['/usr/bin/stty','-F','/dev/tty2','rows',rows,'cols',cols],check=False)
     path.unlink(missing_ok=True)
+    subprocess.run(['/usr/bin/systemctl','start','getty@tty2.service'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
 if __name__=='__main__':
-    mode=sys.argv[1] if len(sys.argv)>1 else 'display'
+    command_mode=sys.argv[1] if len(sys.argv)>1 else 'display'
     home=sys.argv[2] if len(sys.argv)>2 else None
-    if mode=='condition':sys.exit(0 if display_settings(home)['enabled'] else 1)
-    if mode=='prepare':prepare(home,sys.argv[3])
-    elif mode=='restore':restore(sys.argv[2])
+    if command_mode=='condition':sys.exit(0 if display_settings(home)['enabled'] else 1)
+    if command_mode=='prepare':prepare(home,sys.argv[3])
+    elif command_mode=='restore':restore(sys.argv[2])
     else:curses.wrapper(main)

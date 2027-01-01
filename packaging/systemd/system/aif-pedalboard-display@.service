@@ -24,7 +24,6 @@ ExecCondition=/usr/bin/python3 -I /usr/local/lib/aif-pedalboard/display.py condi
 ExecStartPre=+/usr/bin/python3 -I /usr/local/lib/aif-pedalboard/display.py prepare %h %i
 ExecStart=/usr/bin/python3 -I /usr/local/lib/aif-pedalboard/display.py
 ExecStopPost=+/usr/bin/python3 -I /usr/local/lib/aif-pedalboard/display.py restore %i
-ExecStopPost=+/usr/bin/systemctl start getty@tty2.service
 Restart=on-failure
 RestartSec=2
 
