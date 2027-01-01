@@ -20,6 +20,15 @@ baseproject=Path(os.environ.get('AIFPB_CARLA_PROJECT',str(config_dir/'default-ja
 pedal_presets_file=cfg.with_name('pedal-presets.json')
 runtime=Path('/run/user')/str(os.getuid())
 live=runtime/'aif-pedalboard-board.json'
+fx_monitor_lock=Lock()
+fx_monitor={}
+fx_monitor_revision=0
+CARLA_OSC_CALLBACK=5
+FX_OUTPUTS={
+ 'http://two-play.com/plugins/toob-tuner':{0:'FREQ'},
+ 'http://two-play.com/plugins/toob-looper-one':{1:'record_led',2:'play_led',3:'position',5:'bar_led',6:'beat_led',11:'trigger_led'},
+ 'http://two-play.com/plugins/toob-looper-four':{3:'record_led1',5:'play_led1',6:'position1',10:'record_led2',12:'play_led2',13:'position2',17:'record_led3',19:'play_led3',20:'position3',24:'record_led4',26:'play_led4',27:'position4',28:'bar_led',29:'beat_led',34:'trigger_led'}
+}
 entry=Path(__file__).resolve()
 blocks=['wah','loop1','loop2','nam','cab','reverb']
 def read(p):return json.loads(p.read_text())
@@ -1194,6 +1203,50 @@ def listen(p, address, delay, channels):
 def apply(pc):
     if str(pc+1) in load_bank():action(dict(n=pc+1,op='select'))
     else:print('SPY: preset is not registered',pc+1,flush=True)
+def osc_string(value):
+    raw=value.encode()+b'\0';return raw+bytes((-len(raw))%4)
+def osc_read_string(packet,offset):
+    end=packet.find(b'\0',offset)
+    if end<0:raise ValueError('invalid OSC string')
+    value=packet[offset:end].decode(errors='replace')
+    return value,end+1+((4-(end+1-offset)%4)%4)
+def carla_plugin_uris():
+    path=generated if generated.exists() else baseproject
+    try:
+        return [plugin.findtext('Info/URI','') for plugin in ET.parse(path).getroot().findall('Plugin')]
+    except (OSError,ET.ParseError):return []
+def carla_monitor():
+    sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+    try:sock.bind(('127.0.0.1',22753))
+    except OSError as error:
+        print('AIFPB FX monitor cannot bind OSC callback port:',error,file=sys.stderr);return
+    sock.settimeout(1);last_register=0
+    while True:
+        if time.monotonic()-last_register>2:
+            try:sock.sendto(osc_string('/register')+osc_string(',s')+osc_string('osc.udp://127.0.0.1:22753/'),('127.0.0.1',22752))
+            except OSError:pass
+            last_register=time.monotonic()
+        try:packet,_=sock.recvfrom(65535)
+        except socket.timeout:continue
+        except OSError as error:
+            print('AIFPB FX monitor OSC receive:',error,file=sys.stderr);time.sleep(1);continue
+        try:
+            address,offset=osc_read_string(packet,0);tags,offset=osc_read_string(packet,offset)
+            if address!='/ctrl/cb' or tags!=',iiiiifs' or len(packet)<offset+24:continue
+            action,plugin_id,param_index,value2,value3,value=struct.unpack_from('>iiiii f'.replace(' ',''),packet,offset)
+            symbol,_=osc_read_string(packet,offset+24)
+            if action!=CARLA_OSC_CALLBACK:continue
+            uris=carla_plugin_uris()
+            uri=uris[plugin_id] if 0<=plugin_id<len(uris) else ''
+            port=FX_OUTPUTS.get(uri,{}).get(param_index)
+            if port:
+                global fx_monitor_revision
+                with fx_monitor_lock:
+                    item=fx_monitor.setdefault(str(plugin_id),{'uri':uri,'values':{}})
+                    value=float(value)
+                    if item['values'].get(port)!=value:
+                        item['values'][port]=value;item['updated']=time.time();fx_monitor_revision+=1
+        except (ValueError,UnicodeError,struct.error,IndexError):continue
 def midi():
     Thread(target=midi_routing_worker,daemon=True,name='aifpb-midi-routing').start()
     delay=float(read(cfg.with_name('presets.json')).get('wait_ms',50))/1000
@@ -1226,7 +1279,8 @@ def state():
     for k,v in bank.items():
         if pool and match(pool,selected(v)):loaded.append(int(k))
         else:load_reasons[k]=preload_reason(pool,selected(v))
-    return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=load_bank(),live=read(live) if live.exists() else None,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {})
+    with fx_monitor_lock:monitor=json.loads(json.dumps(fx_monitor))
+    return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=load_bank(),live=read(live) if live.exists() else None,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {},fxMonitor=monitor)
 def fx_available():
     helper=entry.with_name('fx.py')
     result=sp.run(['/usr/bin/python3','-I',str(helper),'list-json'],capture_output=True,text=True,timeout=60,check=True)
@@ -1337,7 +1391,7 @@ class Handler(BaseHTTPRequestHandler):
         beat=0
         try:
             while True:
-                key=(live.stat().st_mtime_ns if live.exists() else 0,preset_stamp(),preload.stat().st_mtime_ns if preload.exists() else 0)
+                key=(live.stat().st_mtime_ns if live.exists() else 0,preset_stamp(),preload.stat().st_mtime_ns if preload.exists() else 0,fx_monitor_revision)
                 if key!=last or time.monotonic()>beat:
                     self.wfile.write(b'data: refresh\n\n')
                     self.wfile.flush()
@@ -1485,11 +1539,12 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 .entry small{flex:0 1 145px;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:right;font-size:11px;white-space:nowrap}
 .entry .yes{color:var(--green)}
 #poolmsg{color:#ffca81;font-size:13px;min-height:22px}
+.fx-monitor{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.fx-monitor-card{background:#182129;border:1px solid #34434d;border-left:3px solid var(--green);border-radius:8px;padding:7px 10px;min-width:150px}.fx-monitor-card b{display:block;font:12px monospace;color:var(--green);margin-bottom:3px}.fx-monitor-card span{font:13px monospace}
 </style>
 <header class="mast"><button id="menu-open" aria-label="Open menu" title="Menu">☰</button><strong>AIF Pedalboard</strong><span id="conn">CONNECTING</span></header>
 <div id="hint" role="status"></div>
 <main id="play">
-<article><div class="bar top"><h1 id="title">—</h1><div class="preset-nav"><button id="prev-preset" title="Previous preset">‹</button><button id="next-preset" title="Next preset">›</button><span id="step10" hidden><button id="prev10" title="Back ten presets">«</button><button id="next10" title="Forward ten presets">»</button></span></div><button id="edit" aria-label="Edit or duplicate" title="Edit or duplicate">⚙︎</button><button id="openbank">☰ Presets</button></div>
+<article><div class="bar top"><h1 id="title">—</h1><div class="preset-nav"><button id="prev-preset" title="Previous preset">‹</button><button id="next-preset" title="Next preset">›</button><span id="step10" hidden><button id="prev10" title="Back ten presets">«</button><button id="next10" title="Forward ten presets">»</button></span></div><button id="edit" aria-label="Edit or duplicate" title="Edit or duplicate">⚙︎</button><button id="openbank">☰ Presets</button></div><div id="fx-monitor" class="fx-monitor" aria-live="polite" hidden></div>
 <div class="stage"><div class="bar" id="channels"></div><div id="rack"></div><div class="foot"><b>OUT 1 / 2</b><small><span class="mono">MONO</span><span class="stereo">STEREO</span><span class="bypass">BYPASS</span><u>⊥ MUTE</u></small></div></div>
 <small>Loop mix and phase changes can be auditioned in the editor. Save and apply stores them in the preset.</small></article>
 <aside><header>PRESETS <span id="count"></span><button id="closebank">Close</button></header><button id="manage">Preload presets</button><div id="bank"></div></aside></main>
@@ -1925,6 +1980,7 @@ window.addEventListener('resize',fitPresetColumn);
 function show(d){
  const old=data?.live?.n,scroll=$('bank').scrollTop;
  data=d;let l=d.live;
+ renderFxMonitor(d.fxMonitor||{});
  $('conn').textContent=l?'● ONLINE':'WAITING';
  $('edit').disabled=!l;
  const hasPresets=Object.keys(d.bank).length>1;$('prev-preset').disabled=$('next-preset').disabled=!hasPresets;
@@ -1938,6 +1994,27 @@ function show(d){
  let b=btn('',()=>{side.classList.remove('open');post({op:'select',n:+n})}),num=document.createElement('b');num.textContent=n.padStart(2,'0');
  b.append(num,el('span',p.name),el('small',modes[p.ch1]+' / '+modes[p.ch2]));if(l?.n===+n)b.className='active';$('bank').append(b)}
  $('bank').scrollTop=scroll;if(old!==l?.n)requestAnimationFrame(focusPreset)
+}
+function renderFxMonitor(items){
+ const root=$('fx-monitor');root.replaceChildren();
+ for(const item of Object.values(items)){
+  const v=item.values||{},card=document.createElement('div');card.className='fx-monitor-card';
+  if(item.uri==='http://two-play.com/plugins/toob-tuner'){
+   const hz=Number(v.FREQ),title=document.createElement('b'),value=document.createElement('span');title.textContent='TUNER';
+   if(Number.isFinite(hz)&&hz>0){const midi=69+12*Math.log2(hz/440),nearest=Math.round(midi),names=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'],note=names[(nearest%12+12)%12],octave=Math.floor(nearest/12)-1,cents=Math.round((midi-nearest)*100);value.textContent=note+octave+'  '+(cents>0?'+':'')+cents+'¢  '+hz.toFixed(1)+' Hz'}else value.textContent='No signal';
+   card.append(title,value)
+  }else{
+   const title=document.createElement('b'),value=document.createElement('span');
+   if(item.uri==='http://two-play.com/plugins/toob-looper-one'){
+    title.textContent='ONE-BUTTON LOOPER';value.textContent=(v.record_led?'REC':'')+(v.play_led?'PLAY':'STOP')+' · '+Math.round((v.position||0)*100)+'%';
+   }else if(item.uri==='http://two-play.com/plugins/toob-looper-four'){
+    title.textContent='4LOOPER';value.textContent=[1,2,3,4].map(n=>'L'+n+' '+(v['record_led'+n]?'REC':v['play_led'+n]?'PLAY':'STOP')+' '+Math.round((v['position'+n]||0)*100)+'%').join('  ·  ');
+   }else continue;
+   card.append(title,value)
+  }
+  root.append(card)
+ }
+ root.hidden=!root.childElementCount
 }
 function stepPreset(delta){
  const nums=Object.keys(data?.bank||{}).map(Number).sort((a,b)=>a-b);if(nums.length<2||!data?.live)return;
@@ -2273,6 +2350,7 @@ if __name__=='__main__':
             action(dict(op='switch',key='loop1',value=value,n=l['n'],stamp=l['stamp']))
         print('LOOP1 CH3 '+('ON' if value else 'OFF'))
     else:
+        Thread(target=carla_monitor,daemon=True,name='aifpb-carla-monitor').start()
         if os.getenv('LISTEN_PID')==str(os.getpid()) and os.getenv('LISTEN_FDS')=='1':
             server=ThreadingHTTPServer(('',80),Handler,bind_and_activate=False)
             server.socket.close()
