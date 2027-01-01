@@ -74,7 +74,10 @@ def main(s):
         screen.bkgd(' ',curses.color_pair(1))
         screen.erase()
         screen_h,screen_w=screen.getmaxyx()
-        if screen_w>=100 and screen_h>=30:
+        # Use the real screen window when the terminal is exactly the panel
+        # size. Creating an equally-sized child window can be positioned
+        # inconsistently by some framebuffer/console combinations.
+        if screen_w>100 and screen_h>30:
             s=curses.newwin(30,100,(screen_h-30)//2,(screen_w-100)//2)
         else:
             s=screen
