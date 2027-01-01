@@ -795,6 +795,7 @@ def preview_board(req):
         for key in ('model','ir','revIR','order','loops'):
             if key in req:p[key]=req[key]
         check(p)
+        scan()
         pool=read(ready);rows=match(pool,selected(p))
         if not rows:raise ValueError('The selected NAM, Cab IR, or reverb IR is not in the current preview pool')
         switch_pool(p,pool,rows)
