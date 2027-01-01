@@ -950,9 +950,19 @@ def render(sel):
     return root
 def write_project(root):
     raw=ET.tostring(root,encoding='utf-8',short_empty_elements=False)
-    with tempfile.NamedTemporaryFile(dir=home,delete=False) as tmp:
-        tmp.write(b"<?xml version='1.0' encoding='UTF-8'?>\n<!DOCTYPE CARLA-PROJECT>\n"+raw)
-    os.replace(tmp.name,generated)
+    fd,name=tempfile.mkstemp(prefix='.'+generated.name+'.',suffix='.tmp',dir=generated.parent)
+    try:
+        with os.fdopen(fd,'wb') as tmp:
+            tmp.write(b"<?xml version='1.0' encoding='UTF-8'?>\n<!DOCTYPE CARLA-PROJECT>\n"+raw)
+            tmp.flush();os.fsync(tmp.fileno())
+        os.replace(name,generated)
+        dfd=os.open(generated.parent,os.O_RDONLY)
+        try:os.fsync(dfd)
+        finally:os.close(dfd)
+    except BaseException:
+        try:os.unlink(name)
+        except FileNotFoundError:pass
+        raise
 def launch(sel):
     pool=generate(sel)
     child=sp.Popen(['/usr/bin/carla','--no-gui',str(generated)])
