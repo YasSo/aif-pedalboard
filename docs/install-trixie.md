@@ -34,7 +34,7 @@ Connect the USB audio interface before running the installer.
 sh install.sh
 ```
 
-The installer checks for Trixie and ARM64, then installs ALSA tools, JACK and its port inspection tools, PipeWire, WirePlumber, Bluetooth SPA support, and LV2 development and inspection tools. If Carla is not installed, it adds the KXStudio repository, checks the Carla package candidate, and installs Carla. It keeps the official ARM64 PiPedal `.deb` in `~/.cache/aif-pedalboard/downloads/`. A valid package for the same release in that cache, the home directory, `Downloads/`, or the legacy `/tmp` locations is reused; otherwise, the package is downloaded again. The PiPedal package includes ToobAmp LV2 plugins.
+The installer checks for Trixie and ARM64, then installs ALSA tools, JACK and its port inspection tools, the ALSA-to-JACK MIDI bridge, PipeWire, WirePlumber, Bluetooth SPA support, and LV2 development and inspection tools. If Carla is not installed, it adds the KXStudio repository, checks the Carla package candidate, and installs Carla. It keeps the official ARM64 PiPedal `.deb` in `~/.cache/aif-pedalboard/downloads/`. A valid package for the same release in that cache, the home directory, `Downloads/`, or the legacy `/tmp` locations is reused; otherwise, the package is downloaded again. The PiPedal package includes ToobAmp LV2 plugins.
 
 During package installation, jackd2 asks whether to enable real-time process priority. Choose **Yes**. AIFPB starts JACK in real-time mode. This setting grants real-time priority and memory locking to the `audio` group. Check that the user running AIFPB belongs to that group:
 

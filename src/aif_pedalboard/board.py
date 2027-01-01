@@ -4,7 +4,7 @@ import os,sys,time,json,fcntl,subprocess as sp,socket,tempfile
 from urllib.parse import unquote,urlsplit
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-from threading import Lock
+from threading import Lock,Thread
 os.environ["LC_ALL"]="C"
 home=Path.home()
 cfg=home/'.config/aif-pedalboard/board.json'
@@ -13,6 +13,7 @@ preset_dir=config_dir/'presets'
 builtin_presets=Path('/usr/local/share/aif-pedalboard/presets.json')
 channel_map_file=config_dir/'channel-mapping.json'
 midi_settings_file=config_dir/'midi-settings.json'
+midi_routing_file=config_dir/'midi-routing.json'
 display_settings_file=config_dir/'display-settings.json'
 display_reload_file=config_dir/'display-settings.reload'
 baseproject=Path(os.environ.get('AIFPB_CARLA_PROJECT',str(config_dir/'default-jack2.carxp'))).expanduser()
@@ -275,6 +276,94 @@ def save_midi_settings(value):
     changed=result!=load_midi_settings()
     save(midi_settings_file,result)
     return dict(settings=result,restart=changed,message='MIDI channels saved; MIDI service restart requested' if changed else 'MIDI channel settings are unchanged')
+def jack_midi_ports():
+    lines=sp.check_output(['jack_lsp','-A','-p','-t'],text=True,timeout=4).splitlines()
+    ports=[];current=None
+    def finish(item):
+        if not item:return
+        item['aliases']=list(dict.fromkeys(item['aliases']))
+        if 'midi' in item['type'].lower() and item['direction'] in ('input','output'):
+            ports.append(item)
+    for line in lines:
+        if line and not line[0].isspace():
+            finish(current)
+            current={'name':line.strip(),'aliases':[],'type':'','direction':''}
+            continue
+        if current is None:continue
+        key,sep,value=line.strip().partition(':')
+        if not sep:continue
+        key=key.lower().strip();value=value.strip().strip("'\"")
+        if key.startswith('alias'):current['aliases'].append(value)
+        elif key=='type':current['type']=value
+        elif key=='properties':
+            properties={x.strip().lower() for x in value.split(',')}
+            current['direction']='output' if 'output' in properties else ('input' if 'input' in properties else '')
+    finish(current)
+    return ports
+def load_midi_routing():
+    try:value=read(midi_routing_file)
+    except FileNotFoundError:return {'routes':[]}
+    if not isinstance(value,dict) or set(value)!={'routes'} or not isinstance(value['routes'],list) or len(value['routes'])>32:
+        raise ValueError('MIDI routing settings are invalid')
+    routes=[];seen=set()
+    for route in value['routes']:
+        if (not isinstance(route,dict) or set(route)!={'source','sourceAlias','target','targetAlias'} or
+            any(not isinstance(route[k],str) or not route[k] or len(route[k])>255 for k in route)):
+            raise ValueError('MIDI routing settings are invalid')
+        key=(route['sourceAlias'],route['targetAlias'])
+        if key in seen:raise ValueError('MIDI routing contains duplicate connections')
+        seen.add(key);routes.append(dict(route))
+    return {'routes':routes}
+def midi_routing_state():
+    ports=jack_midi_ports()
+    def resolve(name,alias,direction):
+        if any(p['name']==name and p['direction']==direction for p in ports):return name
+        return next((p['name'] for p in ports if p['direction']==direction and alias in p['aliases']),name)
+    routes=[]
+    for route in load_midi_routing()['routes']:
+        item=dict(route);item['source']=resolve(route['source'],route['sourceAlias'],'output');item['target']=resolve(route['target'],route['targetAlias'],'input');routes.append(item)
+    return dict(sources=[p for p in ports if p['direction']=='output'],targets=[p for p in ports if p['direction']=='input'],routes=routes)
+def save_midi_routing(value):
+    if not isinstance(value,dict) or set(value)!={'routes'} or not isinstance(value['routes'],list) or len(value['routes'])>32:
+        raise ValueError('Select up to 32 MIDI routes')
+    ports=jack_midi_ports();sources={p['name']:p for p in ports if p['direction']=='output'};targets={p['name']:p for p in ports if p['direction']=='input'}
+    routes=[];seen=set()
+    for item in value['routes']:
+        if not isinstance(item,dict) or set(item)!={'source','target'} or item['source'] not in sources or item['target'] not in targets:
+            raise ValueError('Choose an available MIDI output and Carla MIDI input')
+        source=sources[item['source']];target=targets[item['target']]
+        source_alias=source['aliases'][0] if source['aliases'] else source['name']
+        target_alias=target['aliases'][0] if target['aliases'] else target['name']
+        key=(source_alias,target_alias)
+        if key in seen:raise ValueError('MIDI route is already listed')
+        seen.add(key);routes.append(dict(source=source['name'],sourceAlias=source_alias,target=target['name'],targetAlias=target_alias))
+    save(midi_routing_file,dict(routes=routes))
+    return dict(routes=routes,message='MIDI routes saved; active routes update automatically')
+def midi_routing_worker():
+    active=set()
+    while True:
+        try:
+            ports=jack_midi_ports();by_name={p['name']:p for p in ports}
+            def resolve(name,alias,direction):
+                if name in by_name and by_name[name]['direction']==direction:return name
+                return next((p['name'] for p in ports if p['direction']==direction and alias in p['aliases']),None)
+            wanted=set()
+            for route in load_midi_routing()['routes']:
+                source=resolve(route['source'],route['sourceAlias'],'output')
+                target=resolve(route['target'],route['targetAlias'],'input')
+                if source and target:wanted.add((source,target))
+            for source,target in active-wanted:
+                sp.run(['jack_disconnect',source,target],stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=3)
+            links=set()
+            current=''
+            for line in sp.check_output(['jack_lsp','-c'],text=True,timeout=4).splitlines():
+                if line.startswith((' ','\t')):links.add((current,line.strip()))
+                else:current=line.strip()
+            for source,target in wanted-links:
+                sp.run(['jack_connect',source,target],stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=3)
+            active=wanted
+        except Exception as error:print('AIFPB MIDI routing:',error,file=sys.stderr)
+        time.sleep(2)
 def load_display_settings():
     try:value=read(display_settings_file)
     except FileNotFoundError:return {'enabled':True,'rows':0,'cols':0}
@@ -1106,6 +1195,7 @@ def apply(pc):
     if str(pc+1) in load_bank():action(dict(n=pc+1,op='select'))
     else:print('SPY: preset is not registered',pc+1,flush=True)
 def midi():
+    Thread(target=midi_routing_worker,daemon=True,name='aifpb-midi-routing').start()
     delay=float(read(cfg.with_name('presets.json')).get('wait_ms',50))/1000
     channels=set(load_midi_settings()['channels'])
     while True:
@@ -1225,6 +1315,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=='/midi-settings':
             try:return self.reply(load_midi_settings())
             except Exception as e:return self.reply(dict(error=str(e)),409)
+        if self.path=='/midi-routing':
+            try:return self.reply(midi_routing_state())
+            except Exception as e:return self.reply(dict(error=str(e)),409)
         if self.path=='/display-settings':
             try:return self.reply(load_display_settings())
             except Exception as e:return self.reply(dict(error=str(e)),409)
@@ -1253,7 +1346,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(.09)
         except OSError:pass
     def do_POST(self):
-        if not self.valid() or self.path not in ('/apply','/preview-loop','/preview-pedal','/preview-board','/pedal-presets','/fx-add','/channel-map','/midi-settings','/display-settings') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
+        if not self.valid() or self.path not in ('/apply','/preview-loop','/preview-pedal','/preview-board','/pedal-presets','/fx-add','/channel-map','/midi-settings','/midi-routing','/display-settings') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
         try:
             self.connection.settimeout(6)
             size=int(self.headers.get('Content-Length','0'))
@@ -1276,6 +1369,8 @@ class Handler(BaseHTTPRequestHandler):
                 if result['restart']:
                     sp.Popen(['/usr/bin/systemctl','--user','restart','aif-pedalboard-midi.service'],stdout=sp.DEVNULL,stderr=sp.DEVNULL,start_new_session=True)
                 return
+            elif self.path=='/midi-routing':
+                return self.reply(save_midi_routing(req.get('settings')))
             elif self.path=='/display-settings':
                 return self.reply(save_display_settings(req.get('settings')))
             else:action(req)
@@ -1319,6 +1414,7 @@ body{background:#101216;max-width:1460px;padding:0 clamp(10px,2vw,32px) 16px;col
 .menudlg{width:min(360px,92vw)}.menudlg>button{width:100%;text-align:left}.menu-option{margin-top:10px;padding:8px 4px}.menu-option input{min-height:22px;width:22px;accent-color:var(--green)}
 .channel-map-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.channel-map-grid h3{margin:8px 0}.channel-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #354452}.channel-row select{min-width:100px}
 .midi-channel-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.midi-channel-grid label{justify-content:flex-start;padding:8px;background:#202830;border-radius:8px}.midi-channel-grid input{accent-color:var(--green)}
+.midi-route-controls label{display:grid;gap:5px;flex:1 1 220px;min-width:0}.midi-route-controls select{width:100%;min-width:0}.midi-route-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #354452;overflow-wrap:anywhere}.midi-route-row span{min-width:0}.midi-route-row button{min-height:34px;padding:4px 10px;flex:none}
 .display-size-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}.display-size-row input{width:100px}
 aside{border-left:1px solid #32363c;padding:60px 0 16px 18px;height:auto;min-height:0;margin-top:-60px;display:flex;flex-direction:column;position:sticky;top:0;align-self:stretch}
 aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
@@ -1432,7 +1528,11 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <dialog id="mididlg"><header><span>MIDI SETTINGS</span><button id="midi-close">Close</button></header>
 <p>Accept MIDI Program Change messages on these channels.</p><div class="bar"><button id="midi-all">Select all</button><button id="midi-none">Clear all</button></div>
 <div id="midi-channels" class="midi-channel-grid"></div><div id="midi-msg" role="status"></div>
-<div class="bar"><button id="save-midi-settings" class="go">Save MIDI settings</button></div></dialog>
+<div class="bar"><button id="save-midi-settings" class="go">Save MIDI settings</button></div>
+<hr><h3>MIDI routing to Carla</h3><p>Connect a MIDI controller output to a Carla MIDI input. Add TooB One-Button Looper with Manage Assets and FX first.</p>
+<div class="bar midi-route-controls"><label>Controller output<select id="midi-route-source"></select></label><label>Carla MIDI input<select id="midi-route-target"></select></label><button id="midi-route-add">Add route</button></div>
+<div id="midi-routes"></div><div id="midi-route-msg" role="status"></div>
+<div class="bar"><button id="save-midi-routing" class="go">Save MIDI routing</button></div></dialog>
 <dialog id="displaydlg"><header><span>TUI DISPLAY SETTINGS</span><button id="display-close">Close</button></header>
 <label><input id="display-enabled" type="checkbox"> Enable on-device TUI</label>
 <label class="display-size-row">Terminal size<select id="display-size-mode"><option value="auto">Auto</option><option value="custom">Set rows and columns</option></select></label>
@@ -1889,6 +1989,7 @@ $('menu-midi').onclick=()=>{$('menudlg').close();openMidiSettings()};
 $('menu-display').onclick=()=>{$('menudlg').close();openDisplaySettings()};
 $('show-ten-steps').onchange=e=>showTenSteps(e.target.checked);
 $('channels-close').onclick=()=>$('channeldlg').close();$('save-channel-map').onclick=saveChannelMap;
+let midiRoutesDraft=[];
 function renderMidiChannels(channels){
  const root=$('midi-channels');root.replaceChildren();
  for(let n=1;n<=16;n++){
@@ -1896,9 +1997,28 @@ function renderMidiChannels(channels){
   label.append(input,document.createTextNode('Channel '+n));root.append(label)
  }
 }
+function fillMidiPortSelect(id,ports,emptyLabel){
+ const select=$(id),prior=select.value;select.replaceChildren();
+ if(!ports.length){const option=document.createElement('option');option.textContent=emptyLabel;option.value='';select.append(option);select.disabled=true;return}
+ select.disabled=false;
+ for(const port of ports){const option=document.createElement('option');option.value=port.name;option.textContent=port.name;select.append(option)}
+ if(ports.some(port=>port.name===prior))select.value=prior
+}
+function renderMidiRoutes(){
+ const root=$('midi-routes');root.replaceChildren();
+ midiRoutesDraft.forEach((route,index)=>{
+  const row=document.createElement('div'),label=document.createElement('span'),remove=document.createElement('button');row.className='midi-route-row';
+  label.textContent=route.source+' → '+route.target;remove.textContent='Remove';remove.onclick=()=>{midiRoutesDraft.splice(index,1);renderMidiRoutes()};row.append(label,remove);root.append(row)
+ });
+}
 async function openMidiSettings(){
- $('mididlg').showModal();$('midi-msg').textContent='Loading MIDI settings…';$('save-midi-settings').disabled=true;
- try{const r=await fetch('/midi-settings'),d=await r.json();if(!r.ok)throw Error(d.error||'Could not load MIDI settings');renderMidiChannels(d.channels);$('midi-msg').textContent='';$('save-midi-settings').disabled=false}
+ $('mididlg').showModal();$('midi-msg').textContent='Loading MIDI settings…';$('midi-route-msg').textContent='Loading JACK MIDI ports…';$('save-midi-settings').disabled=true;$('save-midi-routing').disabled=true;
+ try{
+  const [mr,rr]=await Promise.all([fetch('/midi-settings'),fetch('/midi-routing')]),d=await mr.json(),routing=await rr.json();
+  if(!mr.ok)throw Error(d.error||'Could not load MIDI settings');if(!rr.ok)throw Error(routing.error||'Could not load JACK MIDI ports');
+  renderMidiChannels(d.channels);fillMidiPortSelect('midi-route-source',routing.sources,'No MIDI controller outputs detected');fillMidiPortSelect('midi-route-target',routing.targets,'No Carla MIDI inputs detected');
+  midiRoutesDraft=(routing.routes||[]).map(route=>({source:route.source,target:route.target}));renderMidiRoutes();$('midi-msg').textContent='';$('midi-route-msg').textContent='';$('save-midi-settings').disabled=false;$('save-midi-routing').disabled=false;
+ }
  catch(e){$('midi-msg').textContent=e.message}
 }
 async function saveMidiSettings(){
@@ -1913,6 +2033,18 @@ async function saveMidiSettings(){
 $('midi-all').onclick=()=>document.querySelectorAll('#midi-channels input').forEach(x=>x.checked=true);
 $('midi-none').onclick=()=>document.querySelectorAll('#midi-channels input').forEach(x=>x.checked=false);
 $('midi-close').onclick=()=>$('mididlg').close();$('save-midi-settings').onclick=saveMidiSettings;
+$('midi-route-add').onclick=()=>{
+ const source=$('midi-route-source').value,target=$('midi-route-target').value;
+ if(!source||!target){$('midi-route-msg').textContent='Connect a MIDI controller and add a Carla MIDI plugin first.';return}
+ if(midiRoutesDraft.some(route=>route.source===source&&route.target===target)){$('midi-route-msg').textContent='That MIDI route is already listed.';return}
+ midiRoutesDraft.push({source,target});renderMidiRoutes();$('midi-route-msg').textContent='';
+};
+$('save-midi-routing').onclick=async()=>{
+ const button=$('save-midi-routing');button.disabled=true;$('midi-route-msg').textContent='Saving MIDI routes…';
+ try{const r=await fetch('/midi-routing',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify({settings:{routes:midiRoutesDraft}})}),d=await r.json();if(!r.ok)throw Error(d.error||'Could not save MIDI routes');midiRoutesDraft=(d.routes||[]).map(route=>({source:route.source,target:route.target}));renderMidiRoutes();$('midi-route-msg').textContent=d.message}
+ catch(e){$('midi-route-msg').textContent=e.message}
+ finally{button.disabled=false}
+};
 function syncDisplaySize(){
  const automatic=$('display-size-mode').value==='auto';$('display-rows').disabled=$('display-cols').disabled=automatic;
 }

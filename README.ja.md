@@ -8,7 +8,7 @@ AIF Pedalboard（AIFPB）は、USB Audio Interface（AIF）と Raspberry Pi 上�
 
 ## プロジェクトの状況
 
-このリポジトリは開発中です。Raspberry Pi OS Trixie の ARM64 向け統合インストーラ、AIF チャンネル割り当て、MIDI Program Change の受信チャンネル設定、本体 TUI の有効/無効と端末サイズ設定、サービス定義、セットアップガイドを用意しています。可変 Loop 設定と画面サイズに応じた TUI レイアウトは引き続き開発中です。
+このリポジトリは開発中です。Raspberry Pi OS Trixie の ARM64 向け統合インストーラ、AIF チャンネル割り当て、MIDI Program Change の受信チャンネル設定と ALSA-to-JACK MIDI ルーティング、本体 TUI の有効/無効と端末サイズ設定、サービス定義、セットアップガイドを用意しています。可変 Loop 設定と画面サイズに応じた TUI レイアウトは引き続き開発中です。
 
 ## 本体ディスプレイ
 

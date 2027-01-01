@@ -1,0 +1,12 @@
+[Unit]
+Description=AIF Pedalboard ALSA to JACK MIDI bridge
+After=aif-pedalboard.service
+PartOf=aif-pedalboard.service
+
+[Service]
+ExecStart=/usr/bin/a2jmidid -e
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=aif-pedalboard.service

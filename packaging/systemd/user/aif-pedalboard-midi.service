@@ -1,6 +1,6 @@
 [Unit]
 Description=AIF Pedalboard MIDI preset control
-After=aif-pedalboard-carla.service
+After=aif-pedalboard-carla.service aif-pedalboard-midi-bridge.service
 PartOf=aif-pedalboard-carla.service
 
 [Service]
