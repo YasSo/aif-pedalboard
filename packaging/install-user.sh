@@ -158,6 +158,11 @@ PY
     sudo install -m 0644 "$install_tmp/$name" "$display_unit_dir/$name"
 done
 
+user_manager_limit_dir="/etc/systemd/system/user@$(id -u).service.d"
+sudo install -d -m 0755 "$user_manager_limit_dir"
+sudo install -m 0644 "$repo_dir/packaging/systemd/system/aif-pedalboard-user-limits.conf" \
+    "$user_manager_limit_dir/aif-pedalboard-limits.conf"
+
 systemctl --user daemon-reload
 sudo systemctl daemon-reload
 systemctl --user enable aif-pedalboard.service aif-pedalboard-web.service aif-pedalboard-midi.service aif-pedalboard-loop-dsp.service
@@ -169,4 +174,5 @@ if systemctl is-enabled --quiet pipedald.service || systemctl is-active --quiet 
 fi
 
 echo "コード・設定・unit を配置しました。設定は $config_dir/audio-interface.env にあります。"
+echo "リアルタイム優先度とメモリロックの systemd 制限を設定しました。user manager への適用には再起動が必要です。"
 echo "競合する音声サービス pipedald は停止・無効化しました。AIFPB サービスは次回ログインまたは起動時に開始します。"

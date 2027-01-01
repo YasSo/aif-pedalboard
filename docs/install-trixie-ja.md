@@ -50,6 +50,12 @@ sudo usermod -aG audio "$USER"
 
 この選択は後から `sudo dpkg-reconfigure jackd2` でも変更できます。[Debian JACK の説明](https://wiki.debian.org/JACK)も参照してください。
 
+インストーラは、AIFPB を実行するアカウントの systemd user manager にリアルタイム優先度とメモリロックの上限（`LimitRTPRIO=95`、`LimitMEMLOCK=infinity`）も設定します。設定を user manager に反映するには、導入後に再起動してください。次のコマンドで確認できます。
+
+```sh
+systemctl --user show aif-pedalboard.service -p LimitRTPRIO -p LimitMEMLOCK
+```
+
 コードは `/usr/local/lib/aif-pedalboard/`、設定は `~/.config/aif-pedalboard/` に配置されます。接続中の ALSA 全二重カードを調べて `audio-interface.env` を生成し、複数候補では選択を求めます。初期 Carla プロジェクトと `Default` プリセットを配置し、関連サービスを有効にします。補助コマンドは `~/bin/` に配置されます。PiPedal の `pipedald.service` は AIFPB と音声デバイスが競合しないよう停止・無効化されます。既存の AIFPB 設定や同名コマンドは置き換わるため、必要なデータは事前に保存してください。
 
 ## オーディオ設定とプラグイン

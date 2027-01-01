@@ -50,6 +50,8 @@ sudo usermod -aG audio "$USER"
 
 You can change this setting later with `sudo dpkg-reconfigure jackd2`. See the [Debian JACK documentation](https://wiki.debian.org/JACK).
 
+The installer also sets real-time scheduling and memory-lock limits on the systemd user manager for the account running AIFPB (`LimitRTPRIO=95`, `LimitMEMLOCK=infinity`). Reboot after installation so the user manager starts with these limits. Verify them with `systemctl --user show aif-pedalboard.service -p LimitRTPRIO -p LimitMEMLOCK`.
+
 Application code is installed in `/usr/local/lib/aif-pedalboard/`; settings go in `~/.config/aif-pedalboard/`. The installer detects full-duplex ALSA cards and generates `audio-interface.env`; it asks you to choose if there is more than one candidate. It installs the initial Carla project and `Default` preset, then enables the related services. Helper commands are installed in `~/bin/`. Existing AIFPB settings and commands with matching names are replaced, so save anything you need first. The installer stops and disables PiPedal's `pipedald.service` to prevent it from competing with AIFPB for the audio device.
 
 ## Audio settings and plugins
