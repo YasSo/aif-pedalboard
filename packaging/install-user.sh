@@ -273,6 +273,7 @@ sudo install -m 0644 "$repo_dir/packaging/systemd/system/aif-pedalboard-user-lim
 
 systemctl --user daemon-reload
 sudo systemctl daemon-reload
+sudo loginctl enable-linger "$(id -un)"
 systemctl --user enable aif-pedalboard.service aif-pedalboard-web.service aif-pedalboard-midi.service aif-pedalboard-midi-bridge.service aif-pedalboard-loop-dsp.service
 sudo systemctl enable "aif-pedalboard-display@$(id -un).service"
 touch "$config_dir/display-settings.reload"

@@ -85,6 +85,8 @@ PiPedal パッケージに含まれる ToobAmp LV2 プラグインをインス�
 
 ## サービスと Web UI の確認
 
+インストーラは、SSH や本体コンソールへのログインがなくても AIFPB のユーザーサービスが起動するよう、インストールユーザーの linger を有効にします。既存環境では一度 `sudo loginctl enable-linger "$(id -un)"` を実行してから再起動してください。`loginctl show-user "$(id -un)" -p Linger` の結果が `Linger=yes` なら有効です。
+
 ```sh
 systemctl --user status aif-pedalboard aif-pedalboard-carla aif-pedalboard-web
 systemctl --user status aif-pedalboard-loop-dsp aif-pedalboard-midi aif-pedalboard-bt

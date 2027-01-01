@@ -81,6 +81,8 @@ The installer checks the ToobAmp LV2 plugin URIs included with PiPedal. The defa
 
 ## Services and Web UI
 
+The installer enables lingering for the installation user so the AIFPB user services start at boot without an SSH or console login. On an existing installation, enable it once with `sudo loginctl enable-linger "$(id -un)"`, then reboot. Check the setting with `loginctl show-user "$(id -un)" -p Linger`; it should show `Linger=yes`.
+
 Check the services:
 
 ```sh
