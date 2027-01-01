@@ -9,7 +9,7 @@
 1. Raspberry Pi Imager を起動し、**デバイス**で Raspberry Pi 4 を選びます。
 2. **OS** → **Raspberry Pi OS (other)** → **Raspberry Pi OS Lite (64-bit)** を選びます。デスクトップが必要な場合は **Raspberry Pi OS (64-bit)** を選びます。どちらも Trixie ベースです。
 3. **ストレージ**で書き込み先の SD カードを選びます。選択したカードの内容は消去されるため、容量とデバイスを確認します。
-4. OS カスタマイズで hostname、ユーザ名とパスワード、ロケール、ネットワーク、SSH を設定します。クリーン導入試験では hostname を `aifpb-test` にします。
+4. OS カスタマイズで hostname、ユーザ名とパスワード、ロケール、ネットワーク、SSH を設定します。
 5. 設定を保存して OS を書き込み、カードを Pi に挿入して起動します。
 
 Raspberry Pi OS の現行版は Trixie ベースです。Lite はデスクトップを含まないため、ヘッドレス運用向けです。AIFPB の本体 TUI は tty1 に表示します。Lite は CLI で起動するため追加設定は不要です。デスクトップ版を選んだ場合は、TUI を表示するため起動先を CLI に変更してください。`sudo raspi-config` を実行し、`1 System Options > S5 Boot > B1 Console Text console` を選んで再起動します。デスクトップ起動のままでは、TUI が本体画面に表示されないことがあります。[Raspberry Pi の起動設定](https://www.raspberrypi.com/documentation/computers/configuration.html#boot-to-console-or-desktop)
@@ -83,7 +83,7 @@ systemctl --user status aif-pedalboard aif-pedalboard-carla aif-pedalboard-web
 systemctl --user status aif-pedalboard-loop-dsp aif-pedalboard-midi aif-pedalboard-bt
 ```
 
-Web UI は `http://<Pi の hostname>.local:8080/` または Pi の IP アドレスで開きます。ブラウザ端末と Pi が同じ LAN に接続されている必要があります。PiPedal の Web UI は `http://<Pi の hostname>.local/` で確認できます。Wi-Fi AP モードは将来の機能で、この手順では設定されません。
+Web UI は `http://<Pi の hostname>.local:8080/` または Pi の IP アドレスで開きます。ブラウザ端末と Pi が同じ LAN に接続されている必要があります。PiPedal の Web UI は `http://<Pi の hostname>.local/` で確認できます。
 
 Web UI の操作は [Web UI 操作マニュアル](web-ui-ja.md) を参照してください。
 
@@ -106,13 +106,6 @@ aif-pedalboard-overlay-mode status
 このコマンドの `on` / `off` は起動設定を変更し、再起動するか確認します。パッケージやコードを更新するときは `off` にして再起動してから作業し、作業後に `on` に戻します。
 
 OverlayFS 有効時は、ルートファイルシステムへの変更が再起動で消えます。AIFPB の設定 (`~/.config/aif-pedalboard/`) やアセット (`/var/lib/aif-pedalboard/assets/`) も現在はルートファイルシステム上にあるため、OverlayFS 有効後に加えた変更や保存したファイルは再起動後に残りません。これらを継続して編集・追加する場合は、別の永続ストレージへの配置設定が必要です。現時点ではその設定はインストーラに含まれません。
-
-## いまの制約
-
-- Carla の KXStudio APT リポジトリ導入と `ZynAlienWah` の提供状況は実機の ARM64 Trixie でまだ検証していません。
-- PiPedal の公式 ARM64 リリース API から `.deb` を選ぶ処理は実機でまだ検証していません。
-- プロジェクトが参照する LV2 プラグインを導入後に URI で検査します。必要なプラグインが見つからない場合、インストーラは unit を有効化する前に停止します。
-- 起動時には USB オーディオ機器が接続され、設定した ID で ALSA に表示されている必要があります。
 
 ## 参照
 

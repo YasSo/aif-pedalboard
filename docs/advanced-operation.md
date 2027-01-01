@@ -56,9 +56,9 @@ With SSH X11 forwarding, Carla runs on the Pi and its window is displayed on the
 Open XQuartz Preferences, go to Security, and enable `Authenticate connections`. Add a host entry to `~/.ssh/config` on the Mac. Replace the user and hostname with those for your Pi.
 
 ```sshconfig
-Host aifpb-test
-    HostName aifpb-test.local
-    User aifpb
+Host pedalboard
+    HostName <pi-hostname>.local
+    User <pi-username>
     ForwardX11 yes
     ForwardX11Trusted no
     XAuthLocation /opt/X11/bin/xauth
@@ -82,7 +82,7 @@ If it shows `x11forwarding no`, set `X11Forwarding yes` in `/etc/ssh/sshd_config
 Once X11 forwarding is enabled, connect from Terminal on the Mac:
 
 ```sh
-ssh -X aifpb-test
+ssh -X pedalboard
 echo "$DISPLAY"
 carla
 ```

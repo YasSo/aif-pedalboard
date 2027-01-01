@@ -8,7 +8,7 @@ The currently confirmed setup is:
 
 ## Project status
 
-This repository is under active development. Setup automation and support for configurable audio hardware and asset locations are being developed. The current implementation is an initial development baseline and is not yet a general-purpose installation.
+This repository is under active development. It includes an integrated installer for Raspberry Pi OS Trixie on ARM64, configurable ALSA device selection, service templates, and setup guides. Channel mapping, dynamic loop configuration, and adaptive TUI layouts remain in development.
 
 ## Installation
 
@@ -30,8 +30,7 @@ sh install.sh
 
 - Keep application code, DSP source, service templates, setup automation, and documentation in this repository.
 - Keep user presets and imported models/impulse responses in configurable data directories outside the source tree.
-- Make audio device, channel, sample rate, buffer, and asset paths configurable.
-- Extend support to audio interfaces beyond the currently confirmed Komplete Audio 6 (Mk1) setup.
+- Make audio device, channel mapping, sample rate, buffer, and asset paths configurable.
 - Support clean setup on additional Raspberry Pi generations, including Raspberry Pi 5.
 - AIFPB should use its own configuration and data directory layout.
-- Document manual setup first, then automate stable steps and verify them on a separate clean Raspberry Pi installation.
+- Validate the documented installer on a clean Raspberry Pi installation and record supported hardware combinations.

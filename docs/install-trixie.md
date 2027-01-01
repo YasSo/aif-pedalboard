@@ -9,7 +9,7 @@ This guide covers a Raspberry Pi 4 Model B running 64-bit Raspberry Pi OS Trixie
 1. Open Raspberry Pi Imager and select **Raspberry Pi 4** under **Device**.
 2. Under **OS**, choose **Raspberry Pi OS (other)**, then **Raspberry Pi OS Lite (64-bit)**. Choose **Raspberry Pi OS (64-bit)** if you need the desktop. Both are based on Trixie.
 3. Select the SD card under **Storage**. Writing the image erases the selected card, so check the device and capacity.
-4. In OS customisation, set the hostname, username and password, locale, network, and SSH. For a clean installation test, use `aifpb-test` as the hostname.
+4. In OS customisation, set the hostname, username and password, locale, network, and SSH.
 5. Save the settings, write the OS, insert the card into the Pi, and boot it.
 
 Current Raspberry Pi OS releases are based on Trixie. Lite does not include a desktop and is suitable for headless use. The AIFPB display TUI uses tty1. Lite boots to the CLI, so no extra setting is needed. If you choose the desktop edition, change the boot target to CLI so the TUI can use the built-in display. Run `sudo raspi-config`, select `1 System Options > S5 Boot > B1 Console Text console`, and reboot. With the desktop boot target, the TUI may not appear on the built-in display. See the [Raspberry Pi boot settings](https://www.raspberrypi.com/documentation/computers/configuration.html#boot-to-console-or-desktop).
@@ -85,7 +85,7 @@ systemctl --user status aif-pedalboard aif-pedalboard-carla aif-pedalboard-web
 systemctl --user status aif-pedalboard-loop-dsp aif-pedalboard-midi aif-pedalboard-bt
 ```
 
-Open `http://<Pi hostname>.local:8080/` or the Pi's IP address in a browser. The browser device and Pi must be on the same LAN. PiPedal's Web UI is available at `http://<Pi hostname>.local/`. Wi-Fi AP mode is planned for the future and is not configured by this guide.
+Open `http://<Pi hostname>.local:8080/` or the Pi's IP address in a browser. The browser device and Pi must be on the same LAN. PiPedal's Web UI is available at `http://<Pi hostname>.local/`.
 
 For Web UI operation, see the [Web UI user guide](web-ui.md).
 
@@ -108,13 +108,6 @@ aif-pedalboard-overlay-mode status
 The `on` and `off` commands change the boot setting and ask whether to reboot. Before updating packages or code, run `off` and reboot; after the update, run `on` again.
 
 With OverlayFS enabled, changes to the root filesystem are discarded at reboot. AIFPB settings (`~/.config/aif-pedalboard/`) and assets (`/var/lib/aif-pedalboard/assets/`) are also on the root filesystem, so changes and newly saved files will not persist across reboots. Keeping them editable requires configuring persistent storage separately. The installer does not configure that storage.
-
-## Current limitations
-
-- Installing Carla from the KXStudio APT repository and availability of `ZynAlienWah` have not yet been verified on ARM64 Trixie hardware.
-- Selecting the `.deb` from PiPedal's official ARM64 release API has not yet been verified on hardware.
-- The installer checks the required LV2 plugin URIs after installation. If a plugin is missing, it stops before enabling the units.
-- The USB audio interface must be connected at startup and visible to ALSA under the configured ID.
 
 ## References
 
