@@ -1215,38 +1215,70 @@ def carla_plugin_uris():
     try:
         return [plugin.findtext('Info/URI','') for plugin in ET.parse(path).getroot().findall('Plugin')]
     except (OSError,ET.ParseError):return []
+def carla_monitor_packet(packet):
+    global fx_monitor_revision
+    try:
+        address,offset=osc_read_string(packet,0);tags,offset=osc_read_string(packet,offset)
+        if address!='/ctrl/cb' or tags!=',iiiiifs' or len(packet)<offset+24:return
+        action,plugin_id,param_index,value2,value3,value=struct.unpack_from('>iiiii f'.replace(' ',''),packet,offset)
+        if action!=CARLA_OSC_CALLBACK:return
+        uris=carla_plugin_uris()
+        uri=uris[plugin_id] if 0<=plugin_id<len(uris) else ''
+        port=FX_OUTPUTS.get(uri,{}).get(param_index)
+        if port:
+            with fx_monitor_lock:
+                item=fx_monitor.setdefault(str(plugin_id),{'uri':uri,'values':{}})
+                value=float(value)
+                if item['values'].get(port)!=value:
+                    item['values'][port]=value;item['updated']=time.time();fx_monitor_revision+=1
+    except (ValueError,UnicodeError,struct.error,IndexError):return
+def carla_monitor_tcp(sock):
+    sock.listen(4)
+    while True:
+        conn,_=sock.accept()
+        with conn:
+            while True:
+                try:
+                    header=b''
+                    while len(header)<4:
+                        chunk=conn.recv(4-len(header))
+                        if not chunk:break
+                        header+=chunk
+                    if len(header)!=4:break
+                    size=struct.unpack('>I',header)[0]
+                    if not 0<size<=65536:break
+                    packet=b''
+                    while len(packet)<size:
+                        chunk=conn.recv(size-len(packet))
+                        if not chunk:break
+                        packet+=chunk
+                    if len(packet)!=size:break
+                    carla_monitor_packet(packet)
+                except OSError:break
 def carla_monitor():
-    sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-    try:sock.bind(('127.0.0.1',22753))
+    udp=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);udp.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+    tcp=socket.socket(socket.AF_INET,socket.SOCK_STREAM);tcp.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+    try:
+        udp.bind(('127.0.0.1',22753));tcp.bind(('127.0.0.1',22753))
     except OSError as error:
         print('AIFPB FX monitor cannot bind OSC callback port:',error,file=sys.stderr);return
-    sock.settimeout(1);last_register=0
+    Thread(target=carla_monitor_tcp,args=(tcp,),daemon=True,name='aifpb-carla-monitor-tcp').start()
+    udp.settimeout(1);last_register=0
     while True:
         if time.monotonic()-last_register>2:
-            try:sock.sendto(osc_string('/register')+osc_string(',s')+osc_string('osc.udp://127.0.0.1:22753/'),('127.0.0.1',22752))
+            try:
+                message=osc_string('/register')+osc_string(',s')
+                udp.sendto(message+osc_string('osc.udp://127.0.0.1:22753/'),('127.0.0.1',22752))
+                with socket.create_connection(('127.0.0.1',22752),timeout=1) as client:
+                    packet=message+osc_string('osc.tcp://127.0.0.1:22753/')
+                    client.sendall(struct.pack('>I',len(packet))+packet)
             except OSError:pass
             last_register=time.monotonic()
-        try:packet,_=sock.recvfrom(65535)
+        try:packet,_=udp.recvfrom(65535)
         except socket.timeout:continue
         except OSError as error:
             print('AIFPB FX monitor OSC receive:',error,file=sys.stderr);time.sleep(1);continue
-        try:
-            address,offset=osc_read_string(packet,0);tags,offset=osc_read_string(packet,offset)
-            if address!='/ctrl/cb' or tags!=',iiiiifs' or len(packet)<offset+24:continue
-            action,plugin_id,param_index,value2,value3,value=struct.unpack_from('>iiiii f'.replace(' ',''),packet,offset)
-            symbol,_=osc_read_string(packet,offset+24)
-            if action!=CARLA_OSC_CALLBACK:continue
-            uris=carla_plugin_uris()
-            uri=uris[plugin_id] if 0<=plugin_id<len(uris) else ''
-            port=FX_OUTPUTS.get(uri,{}).get(param_index)
-            if port:
-                global fx_monitor_revision
-                with fx_monitor_lock:
-                    item=fx_monitor.setdefault(str(plugin_id),{'uri':uri,'values':{}})
-                    value=float(value)
-                    if item['values'].get(port)!=value:
-                        item['values'][port]=value;item['updated']=time.time();fx_monitor_revision+=1
-        except (ValueError,UnicodeError,struct.error,IndexError):continue
+        carla_monitor_packet(packet)
 def midi():
     Thread(target=midi_routing_worker,daemon=True,name='aifpb-midi-routing').start()
     delay=float(read(cfg.with_name('presets.json')).get('wait_ms',50))/1000
