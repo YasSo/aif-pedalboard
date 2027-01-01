@@ -31,7 +31,7 @@ sudo apt-get install -y --no-install-recommends \
     ca-certificates gpgv wget curl git build-essential pkg-config python3 python3-pyqt5.qtsvg python3-rdflib \
     pyqt5-dev-tools libmagic-dev liblo-dev libasound2-dev libpulse-dev \
     libx11-dev libxcursor-dev libxext-dev qtbase5-dev libfluidsynth-dev \
-    alsa-utils jackd2 jack-example-tools libjack-jackd2-dev liblilv-0-0 lilv-utils lv2-dev \
+    alsa-utils kbd jackd2 jack-example-tools libjack-jackd2-dev liblilv-0-0 lilv-utils lv2-dev \
     pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth
 
 kxstudio_deb="$install_tmp/kxstudio-repos.deb"

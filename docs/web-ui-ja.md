@@ -48,7 +48,7 @@ AIF Pedalboard の Web UI では、プリセットの切替、エフェクトの
 
 ## 付録: TUIと本体ディスプレイ
 
-本体ディスプレイのTUIで `q` を押すとTUIだけが終了し、tty2は空白になります。SSHから再表示するには次を実行します。
+本体ディスプレイのTUIで `q` を押すとTUIだけが終了し、tty2は空白になります。サービスを起動すると自動でtty2へ切り替わり、TUIが再表示されます。SSHから再表示するには次を実行します。
 
 ```sh
 sudo systemctl start "aif-pedalboard-display@$(id -un).service"

@@ -48,7 +48,7 @@ Open `Preload presets` to choose which presets load at startup. Check the preset
 
 ## Appendix: TUI and the local display
 
-Pressing `q` in the on-device TUI exits only the display program and leaves tty2 blank. To show it again over SSH, run:
+Pressing `q` in the on-device TUI exits only the display program and leaves tty2 blank. Starting the service switches to tty2 automatically and shows the TUI again. To restart it over SSH, run:
 
 ```sh
 sudo systemctl start "aif-pedalboard-display@$(id -un).service"
