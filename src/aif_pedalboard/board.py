@@ -222,8 +222,8 @@ def scan():
     if not inventory.exists() or read(inventory)!=cat:save(inventory,cat)
 def channel_map_state():
     ensure_client()
-    captures=sorted(int(m.group(1)) for n in ports_for(1).get('system',[]) if (m:=re.fullmatch(r'system:capture_(\d+)',n)))
-    playbacks=sorted(int(m.group(1)) for n in ports_for(2).get('system',[]) if (m:=re.fullmatch(r'system:playback_(\d+)',n)))
+    captures=sorted(int(m.group(1)) for n in ports_for(2).get('system',[]) if (m:=re.fullmatch(r'system:capture_(\d+)',n)))
+    playbacks=sorted(int(m.group(1)) for n in ports_for(1).get('system',[]) if (m:=re.fullmatch(r'system:playback_(\d+)',n)))
     global channel_map
     card=os.environ.get('AIFPB_ALSA_CARD_ID','')
     if channel_map is None:channel_map={'capture':{},'playback':{},'card':None}
