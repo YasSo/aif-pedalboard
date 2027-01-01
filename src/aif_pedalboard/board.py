@@ -14,6 +14,7 @@ builtin_presets=Path('/usr/local/share/aif-pedalboard/presets.json')
 channel_map_file=config_dir/'channel-mapping.json'
 midi_settings_file=config_dir/'midi-settings.json'
 display_settings_file=config_dir/'display-settings.json'
+display_reload_file=config_dir/'display-settings.reload'
 baseproject=Path(os.environ.get('AIFPB_CARLA_PROJECT',str(config_dir/'default-jack2.carxp'))).expanduser()
 pedal_presets_file=cfg.with_name('pedal-presets.json')
 runtime=Path('/run/user')/str(os.getuid())
@@ -287,7 +288,8 @@ def save_display_settings(value):
         raise ValueError('Use Auto for both dimensions, or rows 10–100 and columns 40–256')
     changed=value!=load_display_settings()
     save(display_settings_file,value)
-    return dict(settings=value,restart=changed,message='TUI settings saved. Restart the display service to apply them.' if changed else 'TUI display settings are unchanged')
+    if changed:display_reload_file.write_text(str(time.time_ns())+'\n',encoding='ascii')
+    return dict(settings=value,restart=changed,message='TUI settings saved; the display service is restarting.' if changed else 'TUI display settings are unchanged')
 def boot():
     live.unlink(missing_ok=True)
     (runtime/'aif-pedalboard-active.json').unlink(missing_ok=True)
@@ -1917,7 +1919,7 @@ async function saveDisplaySettings(){
  try{
   const r=await fetch('/display-settings',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify({settings})});
   const d=await r.json();if(!r.ok)throw Error(d.error||'Could not save display settings');
-  $('display-msg').textContent=d.message+(d.restart?' Apply with: sudo systemctl restart aif-pedalboard-display@$(id -un).service':'');
+  $('display-msg').textContent=d.message;
  }catch(e){$('display-msg').textContent=e.message}
  finally{button.disabled=false}
 }

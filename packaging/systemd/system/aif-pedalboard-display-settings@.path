@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch AIF Pedalboard display settings for %i
+
+[Path]
+PathChanged=%h/.config/aif-pedalboard/display-settings.reload
+Unit=aif-pedalboard-display-settings@%i.service
+
+[Install]
+WantedBy=multi-user.target

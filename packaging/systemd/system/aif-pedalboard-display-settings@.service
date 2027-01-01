@@ -1,0 +1,6 @@
+[Unit]
+Description=Apply AIF Pedalboard display settings for %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart aif-pedalboard-display@%i.service

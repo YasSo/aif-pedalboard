@@ -145,19 +145,25 @@ for source in "$repo_dir"/packaging/systemd/user/*.service; do
     install -m 0644 "$source" "$target"
 done
 
-python3 - "$repo_dir/packaging/systemd/system/aif-pedalboard-display@.service" "$user_home" "$install_tmp/aif-pedalboard-display@.service" <<'PY'
+for name in \
+    aif-pedalboard-display@.service \
+    aif-pedalboard-display-settings@.path \
+    aif-pedalboard-display-settings@.service; do
+    python3 - "$repo_dir/packaging/systemd/system/$name" "$user_home" "$install_tmp/$name" <<'PY'
 from pathlib import Path
 import sys
 source, home, destination = map(Path, sys.argv[1:])
 destination.write_text(source.read_text().replace('%h', str(home)))
 PY
-sudo install -m 0644 "$install_tmp/aif-pedalboard-display@.service" \
-    "$display_unit_dir/aif-pedalboard-display@.service"
+    sudo install -m 0644 "$install_tmp/$name" "$display_unit_dir/$name"
+done
 
 systemctl --user daemon-reload
 sudo systemctl daemon-reload
 systemctl --user enable aif-pedalboard.service aif-pedalboard-web.service aif-pedalboard-midi.service aif-pedalboard-loop-dsp.service
 sudo systemctl enable "aif-pedalboard-display@$(id -un).service"
+touch "$config_dir/display-settings.reload"
+sudo systemctl enable --now "aif-pedalboard-display-settings@$(id -un).path"
 if systemctl is-enabled --quiet pipedald.service || systemctl is-active --quiet pipedald.service; then
     sudo systemctl disable --now pipedald.service
 fi
