@@ -35,9 +35,9 @@ The gear button on a loop card configures CH3 or CH4:
 
 ## Editing and saving presets
 
-Press the gear button at the top of the board to open the editor. Choose a source preset with `Copy from`, then set the preset number and name, input modes, model, Cab IR, FX1–FX3, effect order, and each effect's on/off state. Use `← Next` and `Previous →` on the effect cards to change their order. FX3 stays last.
+Press the gear button at the top of the board to open the editor. Choose a source preset with `Copy from` to temporarily apply its sound. The destination preset number stays unchanged. The current preset shows `*` in the list when its live settings differ from the saved preset. If you change the source while the draft has unsaved edits, the UI asks before discarding them. Then set the preset number and name, input modes, model, Cab IR, FX1–FX3, effect order, and each effect's on/off state. Use `← Next` and `Previous →` on the effect cards to change their order. FX3 stays last.
 
-While editing the active preset, supported changes can be auditioned immediately. `Back` restores the previous sound and exits without saving. `Save and apply` saves and applies the changes. Saving to another number creates a copy; selecting a number already in use asks before overwriting it.
+Supported changes can be auditioned immediately. `Back` restores the previous sound and exits without saving. `Save and apply` saves and applies the changes. Saving to another number creates a copy; selecting a number already in use asks before overwriting it.
 
 In an effect settings dialog, adjust parameters with sliders or number fields. The ↺ button resets an item to its default. Supported effects also let you save named pedal settings, load them later, or delete them.
 

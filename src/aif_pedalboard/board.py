@@ -792,7 +792,7 @@ def preview_board(req):
             raise ValueError('Invalid pedal states')
         p=dict(current['preset']);p['enabled']=dict(enabled)
         if 'fx' in req:p['fx']=req['fx']
-        for key in ('model','ir'):
+        for key in ('model','ir','revIR','order','loops'):
             if key in req:p[key]=req[key]
         check(p)
         pool=read(ready);rows=match(pool,selected(p))
@@ -1180,7 +1180,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 .pedal .settings{position:absolute;right:3px;top:2px;margin:0;width:42px;height:42px;background:transparent;color:#c7d0da;font:22px system-ui}
 .ar{margin:0 4px 4px}.ar button{font-size:12px}
 .foot{display:flex;justify-content:space-between;align-items:center}.foot b{width:30%;background:#232a33;border:1px solid #485464;text-align:center;padding:12px 0;border-radius:10px;font:700 14px monospace}
-.foot small{color:var(--green);font:11px monospace}.foot em{color:var(--blue);font-style:normal}.foot u{color:var(--red);text-decoration:none}
+.foot small{color:var(--green);font:11px monospace}.foot .bypass{color:var(--blue)}.foot u{color:var(--red);text-decoration:none}
 #editor{max-width:1000px;margin:auto}#editor label,#original{min-width:0;max-width:100%}
 #editor .stage{margin:16px 0}
 @media(max-width:900px){#play{gap:10px;grid-template-columns:minmax(0,1fr) 177px}aside{padding-left:7px}#bank button{grid-template-columns:30px minmax(0,1fr);padding:8px 5px;min-height:66px}#bank b{font-size:14px}#bank button span{font-size:13px}#bank small{font-size:10px}}
@@ -1204,7 +1204,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 .top h1{min-width:0}
  .foot small{align-items:center;line-height:1.25}
 .foot small>*{display:inline-flex;align-items:center;gap:4px;font:inherit}
-.foot .mono:before,.foot .stereo:before{content:"";width:12px;border-top:2px solid currentColor}
+.foot .mono:before,.foot .stereo:before,.foot .bypass:before{content:"";width:12px;border-top:2px solid currentColor}
 .foot .stereo:before{height:3px;border-bottom:2px solid currentColor}
 #manage{margin:0 0 10px;font-size:13px}
 #pooldlg{--accent:var(--green);width:min(480px,95vw)}
@@ -1222,7 +1222,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <div id="hint" role="status"></div>
 <main id="play">
 <article><div class="bar top"><h1 id="title">—</h1><button id="edit" aria-label="Edit or duplicate" title="Edit or duplicate">⚙︎</button><button id="addstuff">＋ Add assets / FX</button><button id="openbank">☰ Presets</button></div>
-<div class="stage"><div class="bar" id="channels"></div><div id="rack"></div><div class="foot"><b>OUT 1 / 2</b><small><span class="mono">MONO</span><span class="stereo">STEREO</span><em>● BYPASS</em><u>⊥ MUTE</u></small></div></div>
+<div class="stage"><div class="bar" id="channels"></div><div id="rack"></div><div class="foot"><b>OUT 1 / 2</b><small><span class="mono">MONO</span><span class="stereo">STEREO</span><span class="bypass">BYPASS</span><u>⊥ MUTE</u></small></div></div>
 <small>Loop mix and phase changes can be auditioned in the editor. Save and apply stores them in the preset.</small></article>
 <aside><header>PRESETS <span id="count"></span><button id="closebank">Close</button></header><button id="manage">Preload presets</button><div id="bank"></div></aside></main>
 <section id="editor" hidden>
@@ -1234,7 +1234,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <small>Preloaded NAM and Cab IR files switch quickly. Other selections restart Carla.</small>
 <div class="bar" style="margin-top:9px"><label>FX1<select id="fx1" style="max-width:255px"></select></label><label>FX2<select id="fx2" style="max-width:255px"></select></label><label>FX3<select id="fx3" style="max-width:255px"></select></label></div>
 <small>Stereo is preserved when the next enabled input has two channels. Mono inputs receive output 1 only. A plugin cannot be enabled in two slots at once.</small>
-<div class="stage"><div id="edchannels"></div><div id="editrack"></div><div class="foot"><b>OUT 1 / 2</b><small><span class="mono">MONO</span><span class="stereo">STEREO</span><em>● BYPASS</em><u>⊥ MUTE</u></small></div></div>
+<div class="stage"><div id="edchannels"></div><div id="editrack"></div><div class="foot"><b>OUT 1 / 2</b><small><span class="mono">MONO</span><span class="stereo">STEREO</span><span class="bypass">BYPASS</span><u>⊥ MUTE</u></small></div></div>
 <small>Pedal on/off and parameter changes preview live when editing the active preset. Back restores the sound; Save and apply keeps the changes. ← Next moves toward the output; Previous → moves toward the input. FX3 stays last. Saving to another number overwrites that preset with a copy.</small>
 <hr><div class="bar"><button id="cancel">Back</button><button id="save" class="go">Save and apply</button></div></section>
 <select hidden id="revIR"></select><dialog id="pooldlg"><header>Preload presets<button id="poolclose">Close</button></header>
@@ -1252,7 +1252,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <dialog id="pedal"><header><span id="pedaltitle"></span><button class="go" onclick="document.getElementById('pedal').close()">Done</button></header><small id="pedalhelp"></small><div id="controls"></div></dialog>
 <script>
 const $=id=>document.getElementById(id), names={wah:'FX1',loop1:'Loop1 CH3',loop2:'Loop2 CH4',nam:'NAM',cab:'FX2',reverb:'FX3'},colors={wah:'#e2baff',loop1:'#ffbd7e',loop2:'#ffbd7e',nam:'#79e5c2',cab:'#98c6ff',reverb:'#a7b4ff'};
-let data,draft,snapshot,busy=false,tick=0,events,loopPreviewTimer,loopPreviewQueue=Promise.resolve(),pedalPreviewTimer,pedalPreviewQueue=Promise.resolve(),pedalPreviewOriginal=new Map(),pedalPreviewPending=new Map(),boardPreviewTimer,boardPreviewQueue=Promise.resolve(),boardPreviewPending=null,boardPreviewTouched=false,compareBypassKey=null;
+let data,draft,snapshot,busy=false,tick=0,events,loopPreviewTimer,loopPreviewQueue=Promise.resolve(),pedalPreviewTimer,pedalPreviewQueue=Promise.resolve(),pedalPreviewOriginal=new Map(),pedalPreviewPending=new Map(),boardPreviewTimer,boardPreviewQueue=Promise.resolve(),boardPreviewPending=null,boardPreviewTouched=false,compareBypassKey=null,editorBaseline='',lastCopySource='',liveSourceDirty=false;
 function press(b,fn){
  b.onpointerdown=e=>{if(e.isPrimary&&!e.button&&!b.disabled)fn()};
  b.onclick=e=>{if(!e.detail)fn()}
@@ -1701,12 +1701,24 @@ $('register-fx').onclick=async()=>{
 async function beginEdit(){
  try{assets=await (await fetch('/files')).json()}catch{alert('Could not load the file list');return}
  if(!data?.live)return;
- snapshot=data.bank;
- const original=$('original');original.replaceChildren(new Option('Current settings',''));
- for(const [n,p] of Object.entries(snapshot))original.add(new Option(n+' · '+p.name,n));
- original.onchange=()=>{compareBypassKey=null;restoreBoardPreview();restorePedalPreview();loadDraft(original.value||data.live.n,original.value?snapshot[original.value]:data.live.preset)};
+ snapshot=data.bank;draft=null;editorBaseline='';liveSourceDirty=false;$('num').value=String(data.live.n);
+ const original=$('original');original.replaceChildren();
+ for(const [n,p] of Object.entries(snapshot)){
+  const changed=+n===data.live.n&&JSON.stringify(data.live.preset)!==JSON.stringify(p);
+  original.add(new Option(n+' · '+p.name+(changed?' *':''),n))
+ }
+ lastCopySource=String(data.live.n);original.value=lastCopySource;
+ original.onchange=()=>{
+  const source=original.value;
+  if(editorDirty()&&!confirm('Discard unsaved changes and load the selected preset?')){original.value=lastCopySource;return}
+  compareBypassKey=null;restoreBoardPreview();restorePedalPreview();
+  const target=$('num').value||String(data.live.n),sourcePreset=source===String(data.live.n)?data.live.preset:snapshot[source];
+  loadDraft(target,sourcePreset);liveSourceDirty=source===String(data.live.n)&&JSON.stringify(sourcePreset)!==JSON.stringify(snapshot[source]);lastCopySource=source
+ };
  original.onchange();return true
 }
+function editorFingerprint(){return JSON.stringify({preset:{...draft,name:$('name').value},target:$('num').value})}
+function editorDirty(){return !!draft&&(liveSourceDirty||editorFingerprint()!==editorBaseline)}
 function loadDraft(n,item){
  draft=JSON.parse(JSON.stringify(item));
  $('num').value=n;$('name').value=draft.name;channels(draft,true);
@@ -1727,7 +1739,7 @@ function loadDraft(n,item){
  if(!Object.prototype.hasOwnProperty.call(choices,draft.fx[key]))sel.add(new Option('Not loaded · '+draft.fx[key],draft.fx[key]));
  sel.value=draft.fx[key];sel.onchange=()=>{draft.fx[key]=sel.value;rack(draft,true);scheduleBoardPreview()}
  }
- $('play').hidden=true;$('editor').hidden=false;rack(draft,true)
+ $('play').hidden=true;$('editor').hidden=false;rack(draft,true);editorBaseline=editorFingerprint();scheduleBoardPreview()
 }
  $('pedal').onclose=()=>{const restore=compareBypassKey!==null;compareBypassKey=null;if(restore)scheduleBoardPreview();rack(draft,true)};
 function queuePedalPreview(item){
@@ -1750,17 +1762,17 @@ function flushBoardPreview(){
  return boardPreviewQueue;
 }
 function scheduleBoardPreview(){
- const active=data?.live;if(!active||Number($('num').value)!==active.n)return;
+ const active=data?.live;if(!active||!draft)return;
  boardPreviewTouched=true;
  const enabled={...draft.enabled};if(compareBypassKey)enabled[compareBypassKey]=false;
- boardPreviewPending={n:active.n,stamp:active.stamp,enabled,fx:{...draft.fx},model:draft.model||'',ir:draft.ir||''};
+ boardPreviewPending={n:active.n,stamp:active.stamp,enabled,fx:{...draft.fx},model:draft.model||'',ir:draft.ir||'',revIR:draft.revIR||'',order:[...draft.order],loops:JSON.parse(JSON.stringify(draft.loops))};
  clearTimeout(boardPreviewTimer);boardPreviewTimer=setTimeout(()=>flushBoardPreview(),35)
 }
 function restoreBoardPreview(){
  clearTimeout(boardPreviewTimer);boardPreviewTimer=null;boardPreviewPending=null;
  const active=data?.live;if(!boardPreviewTouched||!active)return;
  boardPreviewTouched=false;
- queueBoardPreview({n:active.n,stamp:active.stamp,enabled:{...active.preset.enabled}})
+ queueBoardPreview({n:active.n,stamp:active.stamp,enabled:{...active.preset.enabled},fx:{...active.preset.fx},model:active.preset.model||'',ir:active.preset.ir||'',revIR:active.preset.revIR||'',order:[...active.preset.order],loops:JSON.parse(JSON.stringify(active.preset.loops))})
 }
 function flushPedalPreview(){
  clearTimeout(pedalPreviewTimer);pedalPreviewTimer=null;
