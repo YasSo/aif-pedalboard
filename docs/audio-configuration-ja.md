@@ -8,6 +8,8 @@
 
 現在のシステムは、機器の抜き差しや交換を自動で検出して設定し直しません。設定済みの ALSA カード ID と JACK 設定を読み込みます。Web UI では、検出された各 Capture/Playback チャンネルに機能を割り当てます。Input1 は必須、Input2 は任意です。Main Output はモノラルまたはステレオにできます。Loop の SEND と対応する RETURN は両方を割り当てる必要があります。現在の音声エンジンが対応する Loop は最大2系統のモノラルです。余ったチャンネルは未使用にできます。Playback には Input1 Bypass、Input2 Bypass、Input1 + Input2 Bypass も割り当てられます。プリセット側が Mute でも、これらのダイレクト出力は常時接続されます。2in/2out と 4in/2out では Main Output (Mono) と Loop1、4in/4out 以上ではステレオ Main Output とモノラル Loop1/Loop2 を既定で割り当て、余ったチャンネルは未使用にします。
 
+起動時に、設定された AIF が変わった場合は既定のチャンネル割り当てを作ります。保存済みの割り当てに Input1 または有効な Main Output がなければ、検出されたチャンネル数に応じた既定値へ戻します。JACK のポートがあるのに音が出ない場合は、Web UI の **AIF Channel Assignments** を確認してください。
+
 ## 導入後に AIF を交換する
 
 1. 現在の機器を外す前に AIFPB エンジンを停止します。

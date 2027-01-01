@@ -226,7 +226,10 @@ def channel_map_state():
     playbacks=sorted(int(m.group(1)) for n in ports_for(2).get('system',[]) if (m:=re.fullmatch(r'system:playback_(\d+)',n)))
     global channel_map
     card=os.environ.get('AIFPB_ALSA_CARD_ID','')
-    if channel_map is None or (card and channel_map.get('card')!=card):
+    if channel_map is None:channel_map={'capture':{},'playback':{},'card':None}
+    main_roles={role for role in channel_map['playback'].values() if role in ('main_mono','main_left','main_right')}
+    incomplete=('input1' not in channel_map['capture'].values() or main_roles not in ({'main_mono'},{'main_left','main_right'}))
+    if captures and playbacks and ((card and channel_map.get('card')!=card) or incomplete):
         channel_map={**default_channel_map(captures,playbacks),'card':card};save(channel_map_file,channel_map);configure(catalog)
     for direction,channels in (('capture',captures),('playback',playbacks)):
         channel_map[direction]={str(n):channel_map[direction].get(str(n),'unused') for n in channels}

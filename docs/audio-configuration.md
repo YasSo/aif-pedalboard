@@ -8,6 +8,8 @@ Connect the intended USB Audio Interface before running `install.sh`. The instal
 
 The current system does not automatically adapt to an interface being unplugged or replaced. It reads the configured ALSA card ID and JACK settings. In the Web UI, assign each detected capture and playback channel to a function. Input1 is required; Input2 is optional. Main output can be mono or stereo. A Loop SEND and its matching RETURN must both be assigned. The current audio engine supports two mono Loops; additional channels can remain unused. Playback can also be assigned to Input1 Bypass, Input2 Bypass, or Input1 + Input2 Bypass. These direct monitor routes stay connected even when the preset input mode is Mute. Defaults select Main Output (Mono) and Loop1 for 2-in/2-out and 4-in/2-out interfaces. For 4-in/4-out and larger interfaces, defaults select stereo main output and mono Loop1 and Loop2, leaving extra channels unused.
 
+At startup, AIFPB creates a default channel assignment when the configured interface changes. If a saved assignment has no Input1 or no valid Main Output, AIFPB restores the default assignment for the detected channel counts. Check **AIF Channel Assignments** in the Web UI if JACK ports exist but there is no audio.
+
 ## Change the AIF after installation
 
 1. Stop the AIFPB engine before disconnecting the current device:
