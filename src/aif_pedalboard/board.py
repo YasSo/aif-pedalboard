@@ -11,6 +11,7 @@ cfg=home/'.config/aif-pedalboard/board.json'
 config_dir=cfg.parent
 preset_dir=config_dir/'presets'
 builtin_presets=Path('/usr/local/share/aif-pedalboard/presets.json')
+channel_map_file=config_dir/'channel-mapping.json'
 baseproject=Path(os.environ.get('AIFPB_CARLA_PROJECT',str(config_dir/'default-jack2.carxp'))).expanduser()
 pedal_presets_file=cfg.with_name('pedal-presets.json')
 runtime=Path('/run/user')/str(os.getuid())
@@ -120,8 +121,23 @@ def init():
         try:os.fsync(dfd)
         finally:os.close(dfd)
     load_bank()
-cap=lambda i:'system:capture_'+str(i)
-out=lambda i:'system:playback_'+str(i)
+DEFAULT_CHANNEL_MAP={
+    'capture':{'input1':1,'input2':2,'loop1_return':3,'loop2_return':4},
+    'playback':{'main_left':1,'main_right':2,'loop1_send':3,'loop2_send':4}}
+CAPTURE_ROLES=('input1','input2','loop1_return','loop2_return')
+PLAYBACK_ROLES=('main_left','main_right','loop1_send','loop2_send')
+def load_channel_map():
+    try:value=read(channel_map_file)
+    except FileNotFoundError:return json.loads(json.dumps(DEFAULT_CHANNEL_MAP))
+    if (not isinstance(value,dict) or set(value)!={'capture','playback'} or
+        any(not isinstance(value[k],dict) for k in ('capture','playback')) or
+        set(value['capture'])!=set(CAPTURE_ROLES) or set(value['playback'])!=set(PLAYBACK_ROLES) or
+        any(type(n) is not int or n<1 or n>64 for group in value.values() for n in group.values())):
+        raise ValueError('AIF channel mapping file is invalid')
+    return value
+channel_map=load_channel_map()
+def cap(i):return 'system:capture_'+str(channel_map['capture'][CAPTURE_ROLES[i-1]])
+def out(i):return 'system:playback_'+str(channel_map['playback'][PLAYBACK_ROLES[i-1]])
 rev='TooB Convolution Reverb (Stereo):'
 pairs={
        'loop1':(out(3),cap(3)),'loop2':(out(4),cap(4)),
@@ -159,8 +175,11 @@ def discover():
     choices=names_in_project()-fixed-{'system','BluetoothBridge','Carla'}
     return {n:[ins[n],outs[n]] for n in sorted(choices) if n in ins and n in outs and 1<=len(ins[n])<=2 and 1<=len(outs[n])<=2}
 def configure(cat):
-    global catalog,src,dst
+    global catalog,src,dst,main,sends,channel_map
+    channel_map=load_channel_map()
     catalog=cat
+    pairs['loop1']=(out(3),cap(3));pairs['loop2']=(out(4),cap(4))
+    main={out(1),out(2)};sends={out(3),out(4)}
     src={cap(1),cap(2)}|{b for a,b in set(pairs.values())|extra}|{x for i,o in cat.values() for x in o}
     dst=main|{a for a,b in set(pairs.values())|extra}|{x for i,o in cat.values() for x in i}
     src|={f'AIFPBLoopDSP:loop{i}_{port}' for i in (1,2) for port in ('send','out')}
@@ -169,6 +188,31 @@ def scan():
     cat=discover()
     configure(cat)
     if not inventory.exists() or read(inventory)!=cat:save(inventory,cat)
+def channel_map_state():
+    ensure_client()
+    captures=sorted(int(m.group(1)) for n in ports_for(1).get('system',[]) if (m:=re.fullmatch(r'system:capture_(\d+)',n)))
+    playbacks=sorted(int(m.group(1)) for n in ports_for(2).get('system',[]) if (m:=re.fullmatch(r'system:playback_(\d+)',n)))
+    return dict(card=os.environ.get('AIFPB_ALSA_CARD_ID',''),capture=captures,playback=playbacks,mapping=channel_map)
+def save_channel_map(value):
+    global channel_map
+    if not isinstance(value,dict) or set(value)!={'capture','playback'} or any(not isinstance(value[k],dict) for k in value):
+        raise ValueError('Invalid AIF channel mapping')
+    mapping={'capture':{},'playback':{}}
+    for direction,roles in (('capture',CAPTURE_ROLES),('playback',PLAYBACK_ROLES)):
+        if set(value[direction])!=set(roles):raise ValueError('All AIF channel assignments are required')
+        for role in roles:
+            n=value[direction][role]
+            if type(n) is not int or not 1<=n<=64:raise ValueError('Invalid AIF channel number')
+            mapping[direction][role]=n
+        if len(set(mapping[direction].values()))!=len(roles):raise ValueError('Each AIF channel can be assigned only once')
+    info=channel_map_state()
+    for direction in ('capture','playback'):
+        if any(n not in info[direction] for n in mapping[direction].values()):
+            raise ValueError('The selected channels are not available on the connected AIF')
+    changed=mapping!=channel_map
+    save(channel_map_file,mapping)
+    channel_map=mapping;configure(catalog)
+    return dict(mapping=mapping,restart=changed,message='Assignments saved; audio engine restart requested' if changed else 'Assignments are unchanged')
 def boot():
     live.unlink(missing_ok=True)
     (runtime/'aif-pedalboard-active.json').unlink(missing_ok=True)
@@ -247,7 +291,7 @@ retry=0
 def lost(_):
     global dead
     dead=True
-def peers(name):
+def ensure_client():
     global client,dead,retry
     if dead:
         if client: close_client(client)
@@ -259,6 +303,9 @@ def peers(name):
         client=open_client(b'aif-pedalboard-route',1,None)
         if not client: raise RuntimeError('JACK unavailable')
         shutdown(client,lost,None)
+    return client
+def peers(name):
+    ensure_client()
     p=port(client,name.encode())
     if not p: raise RuntimeError(name)
     ptr=get_links(client,p)
@@ -1077,6 +1124,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.valid():return self.send_error(403)
         if self.path=='/':return self.reply(None)
+        if self.path=='/channel-map':
+            try:return self.reply(channel_map_state())
+            except Exception as e:return self.reply(dict(error=str(e)),409)
         if self.path=='/fx-available':
             try:return self.reply(dict(plugins=fx_available()))
             except Exception as e:return self.reply(dict(error=str(e)),409)
@@ -1102,7 +1152,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(.09)
         except OSError:pass
     def do_POST(self):
-        if not self.valid() or self.path not in ('/apply','/preview-loop','/preview-pedal','/preview-board','/pedal-presets','/fx-add') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
+        if not self.valid() or self.path not in ('/apply','/preview-loop','/preview-pedal','/preview-board','/pedal-presets','/fx-add','/channel-map') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
         try:
             self.connection.settimeout(6)
             size=int(self.headers.get('Content-Length','0'))
@@ -1113,6 +1163,12 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/preview-board':preview_board(req)
             elif self.path=='/pedal-presets':return self.reply(dict(pedalPresets=store_pedal_preset(req)))
             elif self.path=='/fx-add':return self.reply(dict(added=add_fx(req.get('name'))))
+            elif self.path=='/channel-map':
+                result=save_channel_map(req.get('mapping'))
+                self.reply(result)
+                if result['restart']:
+                    sp.Popen(['/usr/bin/systemctl','--user','restart','aif-pedalboard.service'],stdout=sp.DEVNULL,stderr=sp.DEVNULL,start_new_session=True)
+                return
             else:action(req)
             self.reply(state())
         except Exception as e:self.reply(dict(error=str(e)),409)
@@ -1144,11 +1200,15 @@ dialog{background:#161e25;border:1px solid #43515f;border-top:4px solid var(--ac
 body{background:#101216;max-width:1460px;padding:0 clamp(10px,2vw,32px) 16px;color:#edf1f5}
 [hidden]{display:none!important}
 .mast{height:60px;border-bottom:1px solid #31363d;letter-spacing:1px}
+.mast{justify-content:flex-start;gap:12px}.mast #menu-open{min-width:44px;font-size:22px;padding:3px 8px}.mast #conn{margin-left:auto}
 .mast strong{font:900 19px system-ui;color:white}.mast i{color:var(--green);font:900 26px monospace;vertical-align:middle}.mast small{font:600 12px monospace;letter-spacing:2px}
 #conn{color:var(--green);font-size:12px}
 #hint{position:fixed;z-index:9;top:6px;left:50%;transform:translateX(-50%);background:#493319;padding:10px;border-radius:8px;pointer-events:none}#hint:empty{display:none}
 #play{display:grid;grid-template-columns:minmax(0,1fr) clamp(204px,22vw,290px);gap:22px}
 .top{min-height:74px;flex-wrap:nowrap}.top h1{flex:1;font-size:24px}.top button{font-size:13px;white-space:nowrap}
+.preset-nav,.preset-nav #step10{display:flex;align-items:center;gap:4px}.preset-nav #step10[hidden]{display:none}.preset-nav button{min-width:38px;padding:5px;font-size:21px;line-height:1}
+.menudlg{width:min(360px,92vw)}.menudlg>button{width:100%;text-align:left}.menu-option{margin-top:10px;padding:8px 4px}.menu-option input{min-height:22px;width:22px;accent-color:var(--green)}
+.channel-map-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.channel-map-grid h3{margin:8px 0}.channel-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #354452}.channel-row select{min-width:100px}
 aside{border-left:1px solid #32363c;padding:60px 0 16px 18px;height:auto;min-height:0;margin-top:-60px;display:flex;flex-direction:column;position:sticky;top:0;align-self:stretch}
 aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 #bank{display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;margin:0;gap:6px;padding:2px}
@@ -1185,7 +1245,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 #editor{max-width:1000px;margin:auto}#editor label,#original{min-width:0;max-width:100%}
 #editor .stage{margin:16px 0}
 @media(max-width:900px){#play{gap:10px;grid-template-columns:minmax(0,1fr) 177px}aside{padding-left:7px}#bank button{grid-template-columns:30px minmax(0,1fr);padding:8px 5px;min-height:66px}#bank b{font-size:14px}#bank button span{font-size:13px}#bank small{font-size:10px}}
-@media(max-width:740px){#play{display:block}aside{display:none;position:fixed;inset:0 0 0 auto;width:min(84vw,320px);z-index:5;background:#14181e;height:100dvh;margin:0;padding:12px;box-shadow:0 0 0 100vw #0009}aside.open{display:flex}#openbank,#closebank{display:block}.top h1{font-size:17px}.top button{font-size:12px;padding:5px}.mast{height:46px}.top{min-height:60px}}
+@media(max-width:740px){#play{display:block}aside{display:none;position:fixed;inset:0 0 0 auto;width:min(84vw,320px);z-index:5;background:#14181e;height:100dvh;margin:0;padding:12px;box-shadow:0 0 0 100vw #0009}aside.open{display:flex}#openbank,#closebank{display:block}.top h1{font-size:17px}.top button{font-size:12px;padding:5px}.mast{height:46px}.top{min-height:60px;flex-wrap:wrap;justify-content:flex-start}.top h1{min-width:calc(100% - 150px);flex:1}.preset-nav{gap:2px}.preset-nav button{min-width:32px}.channel-map-grid{grid-template-columns:1fr}}
 @container(max-width:625px){
  #channels,#edchannels{gap:10px}
  :is(#channels,#edchannels) .row{padding:4px;gap:2px}
@@ -1219,10 +1279,10 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 .entry .yes{color:var(--green)}
 #poolmsg{color:#ffca81;font-size:13px;min-height:22px}
 </style>
-<header class="mast"><strong><i>≋</i> AIF Pedalboard <small>Pedalboard</small></strong><span id="conn">CONNECTING</span></header>
+<header class="mast"><button id="menu-open" aria-label="Open menu" title="Menu">☰</button><strong><i>≋</i> AIF Pedalboard <small>Pedalboard</small></strong><span id="conn">CONNECTING</span></header>
 <div id="hint" role="status"></div>
 <main id="play">
-<article><div class="bar top"><h1 id="title">—</h1><button id="edit" aria-label="Edit or duplicate" title="Edit or duplicate">⚙︎</button><button id="addstuff">＋ Add assets / FX</button><button id="openbank">☰ Presets</button></div>
+<article><div class="bar top"><h1 id="title">—</h1><div class="preset-nav"><button id="prev-preset" title="Previous preset">‹</button><button id="next-preset" title="Next preset">›</button><span id="step10" hidden><button id="prev10" title="Back ten presets">«</button><button id="next10" title="Forward ten presets">»</button></span></div><button id="edit" aria-label="Edit or duplicate" title="Edit or duplicate">⚙︎</button><button id="openbank">☰ Presets</button></div>
 <div class="stage"><div class="bar" id="channels"></div><div id="rack"></div><div class="foot"><b>OUT 1 / 2</b><small><span class="mono">MONO</span><span class="stereo">STEREO</span><span class="bypass">BYPASS</span><u>⊥ MUTE</u></small></div></div>
 <small>Loop mix and phase changes can be auditioned in the editor. Save and apply stores them in the preset.</small></article>
 <aside><header>PRESETS <span id="count"></span><button id="closebank">Close</button></header><button id="manage">Preload presets</button><div id="bank"></div></aside></main>
@@ -1250,6 +1310,14 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <hr><label>Installed FX<select id="fxavailable" style="min-width:min(420px,70vw)"></select></label>
 <div class="bar"><button id="register-fx" class="go">Add FX to Carla</button></div>
 <small>Only already-installed LV2 plugins with supported mono/stereo ports are listed. Adding an FX restarts Carla briefly.</small><div id="addmsg" role="status"></div></dialog>
+<dialog id="menudlg" class="menudlg"><header><span>MENU</span><button id="menu-close">Close</button></header>
+<button id="menu-assets">Assets と FX の管理</button><button id="menu-channel-map">AIF チャンネル割り当て</button>
+<label class="menu-option"><input id="show-ten-steps" type="checkbox"> ±10 プリセット移動ボタンを表示</label></dialog>
+<dialog id="channeldlg"><header><span>AIF チャンネル割り当て</span><button id="channels-close">Close</button></header>
+<p id="channel-summary">接続中の AIF を確認しています…</p>
+<div class="channel-map-grid"><section><h3>入力側 (Capture)</h3><div id="capture-map"></div></section><section><h3>出力側 (Playback)</h3><div id="playback-map"></div></section></div>
+<small>現在の構成では入力 1/2、Loop 1/2 RETURN、メイン出力 L/R、Loop 1/2 SEND の各4端子を割り当てます。割り当ての保存後、音声エンジンと Carla が再起動します。OverlayFS 有効時、設定を再起動後も保持するには設定領域を永続化してください。</small>
+<div class="bar"><button id="save-channel-map" class="go">Save assignments</button></div><div id="channel-msg" role="status"></div></dialog>
 <dialog id="pedal"><header><span id="pedaltitle"></span><button class="go" onclick="document.getElementById('pedal').close()">Done</button></header><small id="pedalhelp"></small><div id="controls"></div></dialog>
 <script>
 const $=id=>document.getElementById(id), names={wah:'FX1',loop1:'Loop1 CH3',loop2:'Loop2 CH4',nam:'NAM',cab:'FX2',reverb:'FX3'},colors={wah:'#e2baff',loop1:'#ffbd7e',loop2:'#ffbd7e',nam:'#79e5c2',cab:'#98c6ff',reverb:'#a7b4ff'};
@@ -1638,6 +1706,8 @@ function show(d){
  data=d;let l=d.live;
  $('conn').textContent=l?'● ONLINE':'WAITING';
  $('edit').disabled=!l;
+ const hasPresets=Object.keys(d.bank).length>1;$('prev-preset').disabled=$('next-preset').disabled=!hasPresets;
+ $('prev10').disabled=$('next10').disabled=!hasPresets;
  $('rack').replaceChildren();
  $('title').textContent=l?'#'+l.n+'  '+l.preset.name+(JSON.stringify(l.preset)!==JSON.stringify(d.bank[l.n])?' *':''):'Select a preset';
  $('channels').replaceChildren();
@@ -1648,6 +1718,57 @@ function show(d){
  b.append(num,el('span',p.name),el('small',modes[p.ch1]+' / '+modes[p.ch2]));if(l?.n===+n)b.className='active';$('bank').append(b)}
  $('bank').scrollTop=scroll;if(old!==l?.n)requestAnimationFrame(focusPreset)
 }
+function stepPreset(delta){
+ const nums=Object.keys(data?.bank||{}).map(Number).sort((a,b)=>a-b);if(nums.length<2||!data?.live)return;
+ let i=nums.indexOf(data.live.n);if(i<0)i=0;
+ const n=nums[(i+delta%nums.length+nums.length)%nums.length];if(n!==data.live.n)post({op:'select',n})
+}
+function showTenSteps(value){
+ $('show-ten-steps').checked=value;$('step10').hidden=!value;
+ try{localStorage.setItem('aifpb-show-ten-steps',value?'1':'0')}catch{}
+}
+let tenSteps=false;try{tenSteps=localStorage.getItem('aifpb-show-ten-steps')==='1'}catch{}
+showTenSteps(tenSteps);
+$('prev-preset').onclick=()=>stepPreset(-1);$('next-preset').onclick=()=>stepPreset(1);
+$('prev10').onclick=()=>stepPreset(-10);$('next10').onclick=()=>stepPreset(10);
+function renderChannelChoices(container,direction,roles,labels,available,current){
+ container.replaceChildren();
+ for(const role of roles){
+  const row=document.createElement('label');row.className='channel-row';row.append(el('span',labels[role]));
+  const select=document.createElement('select');select.dataset.direction=direction;select.dataset.role=role;
+  if(!available.includes(current[role]))select.add(new Option('CH'+current[role]+' · unavailable',String(current[role])));
+  for(const n of available)select.add(new Option('CH'+n,String(n)));
+  select.value=String(current[role]);row.append(select);container.append(row)
+ }
+}
+async function openChannelMap(){
+ $('channeldlg').showModal();$('channel-summary').textContent='Detecting the connected AIF…';$('channel-msg').textContent='';$('save-channel-map').disabled=true;
+ try{
+  const r=await fetch('/channel-map'),d=await r.json();if(!r.ok)throw Error(d.error||'Could not read AIF channels');
+  $('channel-summary').textContent=(d.card?'ALSA '+d.card+' · ':'')+'Capture '+d.capture.length+' channels · Playback '+d.playback.length+' channels';
+  const captureRoles=['input1','input2','loop1_return','loop2_return'],playbackRoles=['main_left','main_right','loop1_send','loop2_send'];
+  renderChannelChoices($('capture-map'),'capture',captureRoles,{input1:'Input 1',input2:'Input 2',loop1_return:'Loop 1 RETURN',loop2_return:'Loop 2 RETURN'},d.capture,d.mapping.capture);
+  renderChannelChoices($('playback-map'),'playback',playbackRoles,{main_left:'Main output L',main_right:'Main output R',loop1_send:'Loop 1 SEND',loop2_send:'Loop 2 SEND'},d.playback,d.mapping.playback);
+  $('save-channel-map').disabled=d.capture.length<4||d.playback.length<4;
+  if($('save-channel-map').disabled)$('channel-msg').textContent='The current fixed layout needs at least 4 capture and 4 playback channels.';
+ }catch(e){$('channel-summary').textContent='AIF channel detection failed';$('channel-msg').textContent=e.message}
+}
+async function saveChannelMap(){
+ const mapping={capture:{},playback:{}};
+ for(const select of document.querySelectorAll('#channeldlg select'))mapping[select.dataset.direction][select.dataset.role]=Number(select.value);
+ const button=$('save-channel-map');button.disabled=true;$('channel-msg').textContent='Saving assignments…';
+ try{
+  const r=await fetch('/channel-map',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify({mapping})});
+  const d=await r.json();if(!r.ok)throw Error(d.error||'Could not save assignments');
+  $('channel-msg').textContent=d.message;
+  if(d.restart){button.textContent='Restarting…';setTimeout(()=>location.reload(),5000)}else button.disabled=false;
+ }catch(e){$('channel-msg').textContent=e.message;button.disabled=false}
+}
+$('menu-open').onclick=()=> $('menudlg').showModal();$('menu-close').onclick=()=> $('menudlg').close();
+$('menu-assets').onclick=()=>{$('menudlg').close();$('adddlg').showModal();loadFxChoices()};
+$('menu-channel-map').onclick=()=>{$('menudlg').close();openChannelMap()};
+$('show-ten-steps').onchange=e=>showTenSteps(e.target.checked);
+$('channels-close').onclick=()=>$('channeldlg').close();$('save-channel-map').onclick=saveChannelMap;
 function switcher(key,value){post({op:'switch',n:data.live.n,stamp:data.live.stamp,key,value})}
 async function refresh(){
  const t=++tick;
@@ -1686,7 +1807,7 @@ async function uploadAsset(kind,file){
   $('addmsg').textContent='Uploaded '+d.name+'. Open the preset editor to select it.';
  }catch(e){$('addmsg').textContent=e.message}
 }
-$('addstuff').onclick=()=>{$('adddlg').showModal();loadFxChoices()};$('addclose').onclick=()=>$('adddlg').close();
+$('addclose').onclick=()=>$('adddlg').close();
 $('choose-nam').onclick=()=>$('namupload').click();$('choose-ir').onclick=()=>$('irupload').click();
 $('namupload').onchange=e=>{uploadAsset('model',e.target.files[0]);e.target.value=''};
 $('irupload').onchange=e=>{uploadAsset('cab',e.target.files[0]);e.target.value=''};
