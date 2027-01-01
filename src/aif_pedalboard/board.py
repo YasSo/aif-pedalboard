@@ -12,6 +12,7 @@ config_dir=cfg.parent
 preset_dir=config_dir/'presets'
 builtin_presets=Path('/usr/local/share/aif-pedalboard/presets.json')
 channel_map_file=config_dir/'channel-mapping.json'
+midi_settings_file=config_dir/'midi-settings.json'
 baseproject=Path(os.environ.get('AIFPB_CARLA_PROJECT',str(config_dir/'default-jack2.carxp'))).expanduser()
 pedal_presets_file=cfg.with_name('pedal-presets.json')
 runtime=Path('/run/user')/str(os.getuid())
@@ -121,30 +122,56 @@ def init():
         try:os.fsync(dfd)
         finally:os.close(dfd)
     load_bank()
-DEFAULT_CHANNEL_MAP={
-    'capture':{'input1':1,'input2':2,'loop1_return':3,'loop2_return':4},
-    'playback':{'main_left':1,'main_right':2,'loop1_send':3,'loop2_send':4}}
-CAPTURE_ROLES=('input1','input2','loop1_return','loop2_return')
-PLAYBACK_ROLES=('main_left','main_right','loop1_send','loop2_send')
+CAPTURE_ROLES=('unused','input1','input2','loop1_return','loop2_return')
+PLAYBACK_ROLES=('unused','main_mono','main_left','main_right','loop1_send','loop2_send','input1_bypass','input2_bypass','input_mix_bypass')
+def default_channel_map(captures,playbacks):
+    capture={str(n):'unused' for n in captures}
+    playback={str(n):'unused' for n in playbacks}
+    if captures:capture[str(captures[0])]='input1'
+    if len(playbacks)>=4 and len(captures)>=4:
+        playback[str(playbacks[0])]='main_left';playback[str(playbacks[1])]='main_right'
+        playback[str(playbacks[2])]='loop1_send';playback[str(playbacks[3])]='loop2_send'
+        capture[str(captures[1])]='input2';capture[str(captures[2])]='loop1_return';capture[str(captures[3])]='loop2_return'
+    elif len(playbacks)>=2 and len(captures)>=3:
+        playback[str(playbacks[0])]='main_mono';playback[str(playbacks[1])]='loop1_send'
+        capture[str(captures[1])]='input2';capture[str(captures[2])]='loop1_return'
+    elif len(playbacks)>=2 and len(captures)>=2:
+        playback[str(playbacks[0])]='main_mono';playback[str(playbacks[1])]='loop1_send'
+        capture[str(captures[1])]='loop1_return'
+    elif playbacks:playback[str(playbacks[0])]='main_mono'
+    return {'capture':capture,'playback':playback}
 def load_channel_map():
     try:value=read(channel_map_file)
-    except FileNotFoundError:return json.loads(json.dumps(DEFAULT_CHANNEL_MAP))
-    if (not isinstance(value,dict) or set(value)!={'capture','playback'} or
-        any(not isinstance(value[k],dict) for k in ('capture','playback')) or
-        set(value['capture'])!=set(CAPTURE_ROLES) or set(value['playback'])!=set(PLAYBACK_ROLES) or
-        any(type(n) is not int or n<1 or n>64 for group in value.values() for n in group.values())):
+    except FileNotFoundError:return None
+    if not isinstance(value,dict) or set(value) not in ({'capture','playback'},{'capture','playback','card'}) or any(not isinstance(value[k],dict) for k in ('capture','playback')):
         raise ValueError('AIF channel mapping file is invalid')
+    value.setdefault('card',None)
+    if value['card'] is not None and not isinstance(value['card'],str):raise ValueError('AIF channel mapping file is invalid')
+    # Migrate the earlier role-to-channel format to per-physical-channel assignments.
+    if value['capture'] and all(k in ('input1','input2','loop1_return','loop2_return') for k in value['capture']):
+        value={'capture':{str(n):role for role,n in value['capture'].items()},'playback':{str(n):role for role,n in value['playback'].items()},'card':value.get('card')}
+        save(channel_map_file,value)
+    for direction,roles in (('capture',CAPTURE_ROLES),('playback',PLAYBACK_ROLES)):
+        if any(not isinstance(k,str) or not k.isdigit() or not 1<=int(k)<=64 or role not in roles for k,role in value[direction].items()):
+            raise ValueError('AIF channel mapping file is invalid')
+        assigned=[role for role in value[direction].values() if role!='unused']
+        if len(assigned)!=len(set(assigned)):raise ValueError('AIF channel mapping contains duplicate roles')
     return value
 channel_map=load_channel_map()
-def cap(i):return 'system:capture_'+str(channel_map['capture'][CAPTURE_ROLES[i-1]])
-def out(i):return 'system:playback_'+str(channel_map['playback'][PLAYBACK_ROLES[i-1]])
+def channel_for(direction,role):
+    if not channel_map:return None
+    if direction=='playback' and role=='main_left':
+        role='main_mono' if 'main_mono' in channel_map['playback'].values() else role
+    return next((f'system:{"capture" if direction=="capture" else "playback"}_{n}' for n,value in channel_map[direction].items() if value==role),None)
+def cap(i):return channel_for('capture',('input1','input2','loop1_return','loop2_return')[i-1])
+def out(i):return channel_for('playback',('main_left','main_right','loop1_send','loop2_send')[i-1])
 rev='TooB Convolution Reverb (Stereo):'
 pairs={
        'loop1':(out(3),cap(3)),'loop2':(out(4),cap(4)),
        'nam':('TooB Neural Amp Modeler:In','TooB Neural Amp Modeler:Out'),
        'cab':('TooB Cab IR:In','TooB Cab IR:Out')}
-main={out(1),out(2)}
-sends={out(3),out(4)}
+main={x for x in (out(1),out(2)) if x}
+sends={x for x in (out(3),out(4)) if x}
 import xml.etree.ElementTree as ET
 defaults={'wah':'ZynAlienWah','reverb':'TooB Convolution Reverb (Stereo)'}
 CAB='TooB Cab IR'
@@ -170,49 +197,79 @@ def ports_for(flags):
         finally:release(ptr)
     return result
 def discover():
-    peers(cap(1))
+    ensure_client()
     ins,outs=ports_for(1),ports_for(2)
     choices=names_in_project()-fixed-{'system','BluetoothBridge','Carla'}
     return {n:[ins[n],outs[n]] for n in sorted(choices) if n in ins and n in outs and 1<=len(ins[n])<=2 and 1<=len(outs[n])<=2}
 def configure(cat):
     global catalog,src,dst,main,sends,channel_map
-    channel_map=load_channel_map()
+    loaded=load_channel_map()
+    if loaded is not None:channel_map=loaded
     catalog=cat
     pairs['loop1']=(out(3),cap(3));pairs['loop2']=(out(4),cap(4))
-    main={out(1),out(2)};sends={out(3),out(4)}
-    src={cap(1),cap(2)}|{b for a,b in set(pairs.values())|extra}|{x for i,o in cat.values() for x in o}
-    dst=main|{a for a,b in set(pairs.values())|extra}|{x for i,o in cat.values() for x in i}
+    main={x for x in (out(1),out(2)) if x};sends={x for x in (out(3),out(4)) if x}
+    src={x for x in (cap(1),cap(2)) if x}|{b for a,b in set(pairs.values())|extra if b}|{x for i,o in cat.values() for x in o}
+    bypass_outputs={f'system:playback_{n}' for n,role in channel_map['playback'].items() if role in ('input1_bypass','input2_bypass','input_mix_bypass')}
+    dst=main|bypass_outputs|{a for a,b in set(pairs.values())|extra if a}|{x for i,o in cat.values() for x in i}
     src|={f'AIFPBLoopDSP:loop{i}_{port}' for i in (1,2) for port in ('send','out')}
     dst|={f'AIFPBLoopDSP:loop{i}_{port}' for i in (1,2) for port in ('in','return')}
 def scan():
     cat=discover()
+    channel_map_state()
     configure(cat)
     if not inventory.exists() or read(inventory)!=cat:save(inventory,cat)
 def channel_map_state():
     ensure_client()
     captures=sorted(int(m.group(1)) for n in ports_for(1).get('system',[]) if (m:=re.fullmatch(r'system:capture_(\d+)',n)))
     playbacks=sorted(int(m.group(1)) for n in ports_for(2).get('system',[]) if (m:=re.fullmatch(r'system:playback_(\d+)',n)))
-    return dict(card=os.environ.get('AIFPB_ALSA_CARD_ID',''),capture=captures,playback=playbacks,mapping=channel_map)
+    global channel_map
+    card=os.environ.get('AIFPB_ALSA_CARD_ID','')
+    if channel_map is None or (card and channel_map.get('card')!=card):
+        channel_map={**default_channel_map(captures,playbacks),'card':card};save(channel_map_file,channel_map);configure(catalog)
+    for direction,channels in (('capture',captures),('playback',playbacks)):
+        channel_map[direction]={str(n):channel_map[direction].get(str(n),'unused') for n in channels}
+    return dict(card=card,capture=captures,playback=playbacks,mapping=channel_map)
 def save_channel_map(value):
     global channel_map
     if not isinstance(value,dict) or set(value)!={'capture','playback'} or any(not isinstance(value[k],dict) for k in value):
         raise ValueError('Invalid AIF channel mapping')
-    mapping={'capture':{},'playback':{}}
+    info=channel_map_state();mapping={'capture':{},'playback':{}}
     for direction,roles in (('capture',CAPTURE_ROLES),('playback',PLAYBACK_ROLES)):
-        if set(value[direction])!=set(roles):raise ValueError('All AIF channel assignments are required')
-        for role in roles:
-            n=value[direction][role]
-            if type(n) is not int or not 1<=n<=64:raise ValueError('Invalid AIF channel number')
-            mapping[direction][role]=n
-        if len(set(mapping[direction].values()))!=len(roles):raise ValueError('Each AIF channel can be assigned only once')
-    info=channel_map_state()
-    for direction in ('capture','playback'):
-        if any(n not in info[direction] for n in mapping[direction].values()):
-            raise ValueError('The selected channels are not available on the connected AIF')
+        if set(value[direction])!={str(n) for n in info[direction]}:raise ValueError('Assignments must include every detected channel')
+        for channel,role in value[direction].items():
+            if type(role) is not str or role not in roles:raise ValueError('Invalid AIF channel role')
+            mapping[direction][channel]=role
+        assigned=[role for role in mapping[direction].values() if role!='unused']
+        if len(assigned)!=len(set(assigned)):raise ValueError('Each function can be assigned to only one channel')
+    if 'input1' not in mapping['capture'].values():raise ValueError('Assign a capture channel to Input1')
+    main_roles={role for role in mapping['playback'].values() if role in ('main_mono','main_left','main_right')}
+    if main_roles not in ({'main_mono'},{'main_left','main_right'}):raise ValueError('Assign Main Output (Mono) or both Main Output (L) and (R)')
+    for loop in ('loop1','loop2'):
+        send=f'{loop}_send';ret=f'{loop}_return'
+        if (send in mapping['playback'].values()) != (ret in mapping['capture'].values()):raise ValueError(f'{loop.title()} SEND and RETURN must be assigned as a pair')
+    mapping['card']=info['card']
     changed=mapping!=channel_map
     save(channel_map_file,mapping)
     channel_map=mapping;configure(catalog)
     return dict(mapping=mapping,restart=changed,message='Assignments saved; audio engine restart requested' if changed else 'Assignments are unchanged')
+def load_midi_settings():
+    try:value=read(midi_settings_file)
+    except FileNotFoundError:return {'channels':list(range(1,17))}
+    if (not isinstance(value,dict) or set(value)!={'channels'} or not isinstance(value['channels'],list) or
+        not value['channels'] or any(type(n) is not int or not 1<=n<=16 for n in value['channels']) or
+        len(set(value['channels']))!=len(value['channels'])):
+        raise ValueError('MIDI channel settings are invalid')
+    return {'channels':sorted(value['channels'])}
+def save_midi_settings(value):
+    if not isinstance(value,dict) or set(value)!={'channels'} or not isinstance(value['channels'],list):
+        raise ValueError('Invalid MIDI channel settings')
+    channels=value['channels']
+    if not channels or any(type(n) is not int or not 1<=n<=16 for n in channels) or len(set(channels))!=len(channels):
+        raise ValueError('Select at least one MIDI channel from 1 to 16')
+    result={'channels':sorted(channels)}
+    changed=result!=load_midi_settings()
+    save(midi_settings_file,result)
+    return dict(settings=result,restart=changed,message='MIDI channels saved; MIDI service restart requested' if changed else 'MIDI channel settings are unchanged')
 def boot():
     live.unlink(missing_ok=True)
     (runtime/'aif-pedalboard-active.json').unlink(missing_ok=True)
@@ -235,8 +292,11 @@ def boot():
     action(dict(op='select',n=1,fallback=True))
 def plan(p):
     check(p)
-    result={(cap(i),x) for i in (1,2) if p['ch'+str(i)]=='thru' for x in main}
-    signals=[cap(i) for i in (1,2) if p['ch'+str(i)]=='fx']
+    result={(cap(i),x) for i in (1,2) if cap(i) and p['ch'+str(i)]=='thru' for x in main}
+    for role,inputs in (('input1_bypass',(1,)),('input2_bypass',(2,)),('input_mix_bypass',(1,2))):
+        target=channel_for('playback',role)
+        if target:result.update((cap(i),target) for i in inputs if cap(i))
+    signals=[cap(i) for i in (1,2) if cap(i) and p['ch'+str(i)]=='fx']
     fx=slots(p)
     chosen=[fx[k] for k in fx if p['enabled'][k]]
     if len(set(chosen))!=len(chosen):raise ValueError('A plugin cannot be used in more than one slot')
@@ -250,6 +310,7 @@ def plan(p):
         if not p['enabled'][k]:continue
         if k in ('loop1','loop2'):
             i=1 if k=='loop1' else 2
+            if not out(i+2) or not cap(i+2):raise ValueError(k+' SEND and RETURN are not assigned')
             result.update((signal,f'AIFPBLoopDSP:loop{i}_in') for signal in signals)
             result.add((f'AIFPBLoopDSP:loop{i}_send',out(i+2)))
             if p['loops'][k]['mode']!='send_thru':
@@ -268,7 +329,7 @@ def plan(p):
             result.update((a,b) for a in signals for b in inputs)
         signals=outputs
         stereo=len(outputs)==2
-    if stereo:result.update(zip(signals,[out(1),out(2)]))
+    if stereo and len(main)>1:result.update(zip(signals,[out(1),out(2)]))
     else:result.update((a,b) for a in signals for b in main)
     return result
 import ctypes as c
@@ -979,7 +1040,7 @@ def find_spy():
     ids = [r.split()[0] for r in rows if r.split()[1:] == ['SPY','SPY','MIDI','1']]
     return ids[0] if len(ids)==1 else None
 
-def listen(p, address, delay):
+def listen(p, address, delay, channels):
     pending = None
     buf = b''
     check = time.monotonic()+5
@@ -1003,9 +1064,9 @@ def listen(p, address, delay):
             return
         *lines, buf = (buf+data).split(b'\n')
         for line in lines:
-            m = re.search(rb'Program change\s+0,\s*program\s+(\d+)',line)
-            if m:
-                pending = int(m[1])
+            m = re.search(rb'Program change\s+(\d+),\s*program\s+(\d+)',line)
+            if m and int(m[1])+1 in channels:
+                pending = int(m[2])
                 due = time.monotonic()+delay
 
 def apply(pc):
@@ -1013,12 +1074,13 @@ def apply(pc):
     else:print('SPY: preset is not registered',pc+1,flush=True)
 def midi():
     delay=float(read(cfg.with_name('presets.json')).get('wait_ms',50))/1000
+    channels=set(load_midi_settings()['channels'])
     while True:
         addr=find_spy()
         if addr:
             print('SPY connected',addr,flush=True)
             with sp.Popen(['stdbuf','-oL','aseqdump','-p',addr],stdout=sp.PIPE) as p:
-                try:listen(p,addr,delay)
+                try:listen(p,addr,delay,channels)
                 finally:
                     if p.poll() is None:p.terminate()
         time.sleep(2)
@@ -1127,6 +1189,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=='/channel-map':
             try:return self.reply(channel_map_state())
             except Exception as e:return self.reply(dict(error=str(e)),409)
+        if self.path=='/midi-settings':
+            try:return self.reply(load_midi_settings())
+            except Exception as e:return self.reply(dict(error=str(e)),409)
         if self.path=='/fx-available':
             try:return self.reply(dict(plugins=fx_available()))
             except Exception as e:return self.reply(dict(error=str(e)),409)
@@ -1152,7 +1217,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(.09)
         except OSError:pass
     def do_POST(self):
-        if not self.valid() or self.path not in ('/apply','/preview-loop','/preview-pedal','/preview-board','/pedal-presets','/fx-add','/channel-map') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
+        if not self.valid() or self.path not in ('/apply','/preview-loop','/preview-pedal','/preview-board','/pedal-presets','/fx-add','/channel-map','/midi-settings') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
         try:
             self.connection.settimeout(6)
             size=int(self.headers.get('Content-Length','0'))
@@ -1168,6 +1233,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(result)
                 if result['restart']:
                     sp.Popen(['/usr/bin/systemctl','--user','restart','aif-pedalboard.service'],stdout=sp.DEVNULL,stderr=sp.DEVNULL,start_new_session=True)
+                return
+            elif self.path=='/midi-settings':
+                result=save_midi_settings(req.get('settings'))
+                self.reply(result)
+                if result['restart']:
+                    sp.Popen(['/usr/bin/systemctl','--user','restart','aif-pedalboard-midi.service'],stdout=sp.DEVNULL,stderr=sp.DEVNULL,start_new_session=True)
                 return
             else:action(req)
             self.reply(state())
@@ -1201,7 +1272,7 @@ body{background:#101216;max-width:1460px;padding:0 clamp(10px,2vw,32px) 16px;col
 [hidden]{display:none!important}
 .mast{height:60px;border-bottom:1px solid #31363d;letter-spacing:1px}
 .mast{justify-content:flex-start;gap:12px}.mast #menu-open{min-width:44px;font-size:22px;padding:3px 8px}.mast #conn{margin-left:auto}
-.mast strong{font:900 19px system-ui;color:white}.mast i{color:var(--green);font:900 26px monospace;vertical-align:middle}.mast small{font:600 12px monospace;letter-spacing:2px}
+.mast strong{font:900 19px system-ui;color:white}
 #conn{color:var(--green);font-size:12px}
 #hint{position:fixed;z-index:9;top:6px;left:50%;transform:translateX(-50%);background:#493319;padding:10px;border-radius:8px;pointer-events:none}#hint:empty{display:none}
 #play{display:grid;grid-template-columns:minmax(0,1fr) clamp(204px,22vw,290px);gap:22px}
@@ -1209,6 +1280,7 @@ body{background:#101216;max-width:1460px;padding:0 clamp(10px,2vw,32px) 16px;col
 .preset-nav,.preset-nav #step10{display:flex;align-items:center;gap:4px}.preset-nav #step10[hidden]{display:none}.preset-nav button{min-width:38px;padding:5px;font-size:21px;line-height:1}
 .menudlg{width:min(360px,92vw)}.menudlg>button{width:100%;text-align:left}.menu-option{margin-top:10px;padding:8px 4px}.menu-option input{min-height:22px;width:22px;accent-color:var(--green)}
 .channel-map-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.channel-map-grid h3{margin:8px 0}.channel-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #354452}.channel-row select{min-width:100px}
+.midi-channel-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.midi-channel-grid label{justify-content:flex-start;padding:8px;background:#202830;border-radius:8px}.midi-channel-grid input{accent-color:var(--green)}
 aside{border-left:1px solid #32363c;padding:60px 0 16px 18px;height:auto;min-height:0;margin-top:-60px;display:flex;flex-direction:column;position:sticky;top:0;align-self:stretch}
 aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 #bank{display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;margin:0;gap:6px;padding:2px}
@@ -1279,7 +1351,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 .entry .yes{color:var(--green)}
 #poolmsg{color:#ffca81;font-size:13px;min-height:22px}
 </style>
-<header class="mast"><button id="menu-open" aria-label="Open menu" title="Menu">☰</button><strong><i>≋</i> AIF Pedalboard <small>Pedalboard</small></strong><span id="conn">CONNECTING</span></header>
+<header class="mast"><button id="menu-open" aria-label="Open menu" title="Menu">☰</button><strong>AIF Pedalboard</strong><span id="conn">CONNECTING</span></header>
 <div id="hint" role="status"></div>
 <main id="play">
 <article><div class="bar top"><h1 id="title">—</h1><div class="preset-nav"><button id="prev-preset" title="Previous preset">‹</button><button id="next-preset" title="Next preset">›</button><span id="step10" hidden><button id="prev10" title="Back ten presets">«</button><button id="next10" title="Forward ten presets">»</button></span></div><button id="edit" aria-label="Edit or duplicate" title="Edit or duplicate">⚙︎</button><button id="openbank">☰ Presets</button></div>
@@ -1311,13 +1383,17 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <div class="bar"><button id="register-fx" class="go">Add FX to Carla</button></div>
 <small>Only already-installed LV2 plugins with supported mono/stereo ports are listed. Adding an FX restarts Carla briefly.</small><div id="addmsg" role="status"></div></dialog>
 <dialog id="menudlg" class="menudlg"><header><span>MENU</span><button id="menu-close">Close</button></header>
-<button id="menu-assets">Assets と FX の管理</button><button id="menu-channel-map">AIF チャンネル割り当て</button>
-<label class="menu-option"><input id="show-ten-steps" type="checkbox"> ±10 プリセット移動ボタンを表示</label></dialog>
-<dialog id="channeldlg"><header><span>AIF チャンネル割り当て</span><button id="channels-close">Close</button></header>
-<p id="channel-summary">接続中の AIF を確認しています…</p>
-<div class="channel-map-grid"><section><h3>入力側 (Capture)</h3><div id="capture-map"></div></section><section><h3>出力側 (Playback)</h3><div id="playback-map"></div></section></div>
-<small>現在の構成では入力 1/2、Loop 1/2 RETURN、メイン出力 L/R、Loop 1/2 SEND の各4端子を割り当てます。割り当ての保存後、音声エンジンと Carla が再起動します。OverlayFS 有効時、設定を再起動後も保持するには設定領域を永続化してください。</small>
+<button id="menu-assets">Manage Assets and FX</button><button id="menu-channel-map">AIF Channel Assignments</button><button id="menu-midi">MIDI Settings</button>
+<label class="menu-option"><input id="show-ten-steps" type="checkbox"> Show ±10 preset buttons</label></dialog>
+<dialog id="channeldlg"><header><span>AIF CHANNEL ASSIGNMENTS</span><button id="channels-close">Close</button></header>
+<p id="channel-summary">Detecting the connected AIF…</p>
+<div class="channel-map-grid"><section><h3>Capture inputs</h3><div id="capture-map"></div></section><section><h3>Playback outputs</h3><div id="playback-map"></div></section></div>
+<small>Assign a function to each detected physical channel. Input1 is required. Main output must be Mono or both L and R. Each Loop SEND must be paired with its RETURN. Bypass outputs are always connected, even when the preset input mode is Mute. The current audio engine supports up to two mono Loops; additional channels can remain unused. Saving assignments restarts the audio engine and Carla. With OverlayFS enabled, save this configuration on persistent storage if it must survive reboot.</small>
 <div class="bar"><button id="save-channel-map" class="go">Save assignments</button></div><div id="channel-msg" role="status"></div></dialog>
+<dialog id="mididlg"><header><span>MIDI SETTINGS</span><button id="midi-close">Close</button></header>
+<p>Accept MIDI Program Change messages on these channels.</p><div class="bar"><button id="midi-all">Select all</button><button id="midi-none">Clear all</button></div>
+<div id="midi-channels" class="midi-channel-grid"></div><div id="midi-msg" role="status"></div>
+<div class="bar"><button id="save-midi-settings" class="go">Save MIDI settings</button></div></dialog>
 <dialog id="pedal"><header><span id="pedaltitle"></span><button class="go" onclick="document.getElementById('pedal').close()">Done</button></header><small id="pedalhelp"></small><div id="controls"></div></dialog>
 <script>
 const $=id=>document.getElementById(id), names={wah:'FX1',loop1:'Loop1 CH3',loop2:'Loop2 CH4',nam:'NAM',cab:'FX2',reverb:'FX3'},colors={wah:'#e2baff',loop1:'#ffbd7e',loop2:'#ffbd7e',nam:'#79e5c2',cab:'#98c6ff',reverb:'#a7b4ff'};
@@ -1731,14 +1807,13 @@ let tenSteps=false;try{tenSteps=localStorage.getItem('aifpb-show-ten-steps')==='
 showTenSteps(tenSteps);
 $('prev-preset').onclick=()=>stepPreset(-1);$('next-preset').onclick=()=>stepPreset(1);
 $('prev10').onclick=()=>stepPreset(-10);$('next10').onclick=()=>stepPreset(10);
-function renderChannelChoices(container,direction,roles,labels,available,current){
+function renderChannelChoices(container,direction,available,current,choices){
  container.replaceChildren();
- for(const role of roles){
-  const row=document.createElement('label');row.className='channel-row';row.append(el('span',labels[role]));
-  const select=document.createElement('select');select.dataset.direction=direction;select.dataset.role=role;
-  if(!available.includes(current[role]))select.add(new Option('CH'+current[role]+' · unavailable',String(current[role])));
-  for(const n of available)select.add(new Option('CH'+n,String(n)));
-  select.value=String(current[role]);row.append(select);container.append(row)
+ for(const n of available){
+  const row=document.createElement('label');row.className='channel-row';row.append(el('span','CH'+n+(direction==='capture'?' IN':' OUT')));
+  const select=document.createElement('select');select.dataset.direction=direction;select.dataset.channel=String(n);
+  for(const [role,label] of choices)select.add(new Option(label,role));
+  select.value=current[String(n)]||'unused';row.append(select);container.append(row)
  }
 }
 async function openChannelMap(){
@@ -1746,16 +1821,14 @@ async function openChannelMap(){
  try{
   const r=await fetch('/channel-map'),d=await r.json();if(!r.ok)throw Error(d.error||'Could not read AIF channels');
   $('channel-summary').textContent=(d.card?'ALSA '+d.card+' · ':'')+'Capture '+d.capture.length+' channels · Playback '+d.playback.length+' channels';
-  const captureRoles=['input1','input2','loop1_return','loop2_return'],playbackRoles=['main_left','main_right','loop1_send','loop2_send'];
-  renderChannelChoices($('capture-map'),'capture',captureRoles,{input1:'Input 1',input2:'Input 2',loop1_return:'Loop 1 RETURN',loop2_return:'Loop 2 RETURN'},d.capture,d.mapping.capture);
-  renderChannelChoices($('playback-map'),'playback',playbackRoles,{main_left:'Main output L',main_right:'Main output R',loop1_send:'Loop 1 SEND',loop2_send:'Loop 2 SEND'},d.playback,d.mapping.playback);
-  $('save-channel-map').disabled=d.capture.length<4||d.playback.length<4;
-  if($('save-channel-map').disabled)$('channel-msg').textContent='The current fixed layout needs at least 4 capture and 4 playback channels.';
+  renderChannelChoices($('capture-map'),'capture',d.capture,d.mapping.capture,[['unused','Unused'],['input1','Input1'],['input2','Input2'],['loop1_return','Loop1 RETURN (Mono)'],['loop2_return','Loop2 RETURN (Mono)']]);
+  renderChannelChoices($('playback-map'),'playback',d.playback,d.mapping.playback,[['unused','Unused'],['main_mono','Main Output (Mono)'],['main_left','Main Output (L)'],['main_right','Main Output (R)'],['loop1_send','Loop1 SEND (Mono)'],['loop2_send','Loop2 SEND (Mono)'],['input1_bypass','Input1 Bypass'],['input2_bypass','Input2 Bypass'],['input_mix_bypass','Input1 + Input2 Bypass']]);
+  $('save-channel-map').disabled=!d.capture.length||!d.playback.length;
  }catch(e){$('channel-summary').textContent='AIF channel detection failed';$('channel-msg').textContent=e.message}
 }
 async function saveChannelMap(){
  const mapping={capture:{},playback:{}};
- for(const select of document.querySelectorAll('#channeldlg select'))mapping[select.dataset.direction][select.dataset.role]=Number(select.value);
+ for(const select of document.querySelectorAll('#channeldlg select'))mapping[select.dataset.direction][select.dataset.channel]=select.value;
  const button=$('save-channel-map');button.disabled=true;$('channel-msg').textContent='Saving assignments…';
  try{
   const r=await fetch('/channel-map',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify({mapping})});
@@ -1767,8 +1840,33 @@ async function saveChannelMap(){
 $('menu-open').onclick=()=> $('menudlg').showModal();$('menu-close').onclick=()=> $('menudlg').close();
 $('menu-assets').onclick=()=>{$('menudlg').close();$('adddlg').showModal();loadFxChoices()};
 $('menu-channel-map').onclick=()=>{$('menudlg').close();openChannelMap()};
+$('menu-midi').onclick=()=>{$('menudlg').close();openMidiSettings()};
 $('show-ten-steps').onchange=e=>showTenSteps(e.target.checked);
 $('channels-close').onclick=()=>$('channeldlg').close();$('save-channel-map').onclick=saveChannelMap;
+function renderMidiChannels(channels){
+ const root=$('midi-channels');root.replaceChildren();
+ for(let n=1;n<=16;n++){
+  const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.value=String(n);input.checked=channels.includes(n);
+  label.append(input,document.createTextNode('Channel '+n));root.append(label)
+ }
+}
+async function openMidiSettings(){
+ $('mididlg').showModal();$('midi-msg').textContent='Loading MIDI settings…';$('save-midi-settings').disabled=true;
+ try{const r=await fetch('/midi-settings'),d=await r.json();if(!r.ok)throw Error(d.error||'Could not load MIDI settings');renderMidiChannels(d.channels);$('midi-msg').textContent='';$('save-midi-settings').disabled=false}
+ catch(e){$('midi-msg').textContent=e.message}
+}
+async function saveMidiSettings(){
+ const channels=[...document.querySelectorAll('#midi-channels input:checked')].map(x=>Number(x.value));
+ const button=$('save-midi-settings');button.disabled=true;$('midi-msg').textContent='Saving MIDI settings…';
+ try{
+  const r=await fetch('/midi-settings',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify({settings:{channels}})});
+  const d=await r.json();if(!r.ok)throw Error(d.error||'Could not save MIDI settings');
+  $('midi-msg').textContent=d.message;button.disabled=false;
+ }catch(e){$('midi-msg').textContent=e.message;button.disabled=false}
+}
+$('midi-all').onclick=()=>document.querySelectorAll('#midi-channels input').forEach(x=>x.checked=true);
+$('midi-none').onclick=()=>document.querySelectorAll('#midi-channels input').forEach(x=>x.checked=false);
+$('midi-close').onclick=()=>$('mididlg').close();$('save-midi-settings').onclick=saveMidiSettings;
 function switcher(key,value){post({op:'switch',n:data.live.n,stamp:data.live.stamp,key,value})}
 async function refresh(){
  const t=++tick;

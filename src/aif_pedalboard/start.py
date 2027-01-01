@@ -30,7 +30,7 @@ if mode=='card':
     card=Path('/proc/asound')/card_id
     wait_for(lambda: (card/'pcm0p').exists() and (card/'pcm0c').exists(),'configured audio interface')
 elif mode=='jack':
-    wait_for(lambda: {'system:capture_3','system:playback_3'}<=ports(),'JACK')
+    wait_for(lambda: {'system:capture_1','system:playback_1'}<=ports(),'JACK')
 elif mode=='route':
     wah='ZynAlienWah:'
     nam='TooB Neural Amp Modeler:'

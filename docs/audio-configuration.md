@@ -6,7 +6,7 @@
 
 Connect the intended USB Audio Interface before running `install.sh`. The installer scans ALSA for full-duplex cards and writes `~/.config/aif-pedalboard/audio-interface.env`. If multiple candidates are present, it asks which one to use.
 
-The current system does not automatically adapt to an interface being unplugged or replaced. It reads the configured ALSA card ID and JACK settings. The board has two instrument inputs, stereo main output, and two external loop pairs. The Web UI's hamburger menu can remap these eight logical roles to distinct physical channels on the connected AIF. Four capture and four playback channels are required. The page does not change the number of inputs, outputs, or loops.
+The current system does not automatically adapt to an interface being unplugged or replaced. It reads the configured ALSA card ID and JACK settings. In the Web UI, assign each detected capture and playback channel to a function. Input1 is required; Input2 is optional. Main output can be mono or stereo. A Loop SEND and its matching RETURN must both be assigned. The current audio engine supports two mono Loops; additional channels can remain unused. Playback can also be assigned to Input1 Bypass, Input2 Bypass, or Input1 + Input2 Bypass. These direct monitor routes stay connected even when the preset input mode is Mute. Defaults select Main Output (Mono) and Loop1 for 2-in/2-out and 4-in/2-out interfaces. For 4-in/4-out and larger interfaces, defaults select stereo main output and mono Loop1 and Loop2, leaving extra channels unused.
 
 ## Change the AIF after installation
 
@@ -36,7 +36,7 @@ The current system does not automatically adapt to an interface being unplugged 
    sudo systemctl restart "aif-pedalboard-display@$(id -un).service"
    ```
 
-This procedure updates the device ID and JACK parameters. Use the Web UI hamburger menu's **AIF channel assignments** page to remap the existing input, output, and SEND/RETURN roles. That page does not change channel or loop counts, resize the effects chain, or change the TUI layout.
+This procedure updates the device ID and JACK parameters. When the configured ALSA card ID changes, AIFPB creates a default channel assignment for the detected channel counts. Review it in the Web UI hamburger menu's **AIF Channel Assignments** page and adjust the supported input, output, and SEND/RETURN functions as needed. It does not add support for more than two mono Loops or change the TUI layout.
 
 ## Global settings direction
 
@@ -56,4 +56,4 @@ The signal-chain editor should distinguish **Add pedal** from **Add splitter**. 
 
 The current TUI assumes the 100 by 30 character layout used by an 800×480 display. Future layouts should be selected by available terminal rows and columns, not only by monitor pixel resolution. A compact layout for terminals below 100×30 should show the active preset, input/output mode, and a short effects chain. When the configured number of effects or loops exceeds the available width, the UI should wrap, paginate, or scroll instead of drawing outside its frame. The display service should also be independently configurable so headless systems can disable it.
 
-Input/output count changes, loop-count changes, hot-plug behavior, and responsive TUI layouts remain design goals. The current Web UI only remaps the existing fixed set of channel roles.
+Support for more than two mono Loops, hot-plug behavior, and responsive TUI layouts remain design goals. The Web UI now assigns supported functions to detected physical channels, while the number and type of supported processing blocks remain fixed.
