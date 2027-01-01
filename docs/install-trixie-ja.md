@@ -89,23 +89,51 @@ Web UI の操作は [Web UI 操作マニュアル](web-ui-ja.md) を参照して
 
 ## OverlayFS
 
-`install.sh` は OverlayFS を設定しません。音声入出力、Web UI、MIDI、Bluetooth の確認後に、必要なら Raspberry Pi OS の設定ツールで有効にします。
+OverlayFS は、ルートファイルシステムへの書き込みを RAM 上の一時領域に受け、再起動または電源断で破棄する機能です。書き込みが多い用途で SD カードへの書き込みを減らし、動作中に行った設定変更や一時ファイルが次回起動へ持ち越されないようにできます。予期しない電源断後も、保護対象のルートファイルシステムは起動時の状態に戻ります。ただし、OverlayFS はバックアップではなく、SD カードや本体の故障からデータを守る機能でもありません。[Raspberry Pi 公式説明](https://www.raspberrypi.com/documentation/computers/configuration.html#enable-or-disable-overlay-file-system)
 
-```sh
-sudo raspi-config
-```
+### 保護領域と永続ストレージ
 
-`4 Performance Options > P2 Overlay File System` を選び、Overlay File System を有効にします。Boot partition の書き込み保護は無効のままにしてください。`aif-pedalboard-overlay-mode` が起動設定を変更するために必要です。変更後、再起動します。[Raspberry Pi 公式 Overlay File System 手順](https://www.raspberrypi.com/documentation/computers/configuration.html#enable-or-disable-overlay-file-system)
+保護領域は OverlayFS の対象になるルートファイルシステムです。標準設定では `/` 以下が対象ですが、別のファイルシステムとしてマウントされた領域はそのマウント先のストレージに従います。`/boot/firmware` は別の Boot partition で、ルートの OverlayFS とは別に書き込み保護を設定します。
 
-状態は次のコマンドで確認できます。
+永続ストレージとは、再起動しても書き込み内容が残る保存領域です。OverlayFS の RAM 側ではなく、書き込み可能な別パーティション、USB ストレージ、ネットワークストレージなどに置きます。
+
+このリポジトリの標準配置は次の通りです。
+
+| AIFPB の内容 | 配置先 | 標準 OverlayFS 有効時 |
+| --- | --- | --- |
+| アプリケーションコード、DSP 実行ファイル | `/usr/local/lib/aif-pedalboard/` | 保護対象。更新は `off` にして再起動後に行う |
+| 共有 Carla テンプレート | `/usr/local/share/aif-pedalboard/` | 保護対象 |
+| ユーザー設定、Carla プロジェクト、プリセット | `~/.config/aif-pedalboard/` | 保護対象。OverlayFS 有効中の変更は再起動で消える |
+| NAM、追加 Cab IR、Reverb IR | `/var/lib/aif-pedalboard/assets/` | 保護対象。OverlayFS 有効中に追加したファイルは再起動で消える |
+| 補助コマンド | `~/bin/` | 保護対象 |
+| OS / systemd 設定 | `/etc/` などルート内 | 保護対象 |
+| 起動ファイル | `/boot/firmware/` | 別設定。Boot partition の書き込み保護を有効にすると変更できない |
+
+現在の既定構成には、AIFPB の設定や音声アセット用の永続ストレージはありません。したがって、OverlayFS を有効にするだけでは NAM、IR、プリセットなどを永続化できません。
+
+### 有効化する前の準備
+
+`install.sh` は OverlayFS を自動で有効にしません。インストール直後に有効化すると、設定・アセットを追加しても再起動で消えるためです。また、どのパーティションや外部ストレージを永続領域にするかは、SD カード構成とユーザーの保存要件によって異なります。インストーラが保存先を決めて移動すると、既存データを隠したり、容量不足や起動時のマウント失敗を招く可能性があります。
+
+永続ストレージを使わない場合は、OverlayFS を有効化しないでください。利用する場合は、次の順に作業します。
+
+1. OverlayFS を無効のまま `install.sh` を実行し、音声、Web UI、MIDI、Bluetooth、TUI を確認します。
+2. 永続化するデータ用の書き込み可能な別パーティションまたは外部ストレージを用意し、起動時に安定してマウントされるよう `/etc/fstab` に UUID 等で設定します。実際のデバイス名と UUID は環境ごとに異なります。
+3. `~/.config/aif-pedalboard/` と `/var/lib/aif-pedalboard/assets/` のうち残したいデータを永続領域へコピーし、元の配置先からその保存先へ bind mount または symlink で接続します。AIFPB のユーザーサービスが始まる前にマウントされることを確認します。アセットの保存先を変える場合は `audio-interface.env` の `AIFPB_ASSET_DIR` も合わせます。
+4. OverlayFS を有効にせず再起動し、設定、プリセット、モデル、IR が読み書きできることを確認します。続けて OverlayFS を有効にした状態でも再起動し、データが残ることを確認します。
+5. Raspberry Pi OS の設定を開き、`4 Performance Options > P2 Overlay File System` で Overlay File System を有効にします。Boot partition の書き込み保護は無効のままにしておきます。選択後に再起動します。
+
+永続ストレージを構成しない簡易運用では、設定やアセットの変更を残す前に `aif-pedalboard-overlay-mode off` を実行して再起動し、変更後に OverlayFS を再び有効にしてください。
+
+状態確認:
 
 ```sh
 aif-pedalboard-overlay-mode status
 ```
 
-このコマンドの `on` / `off` は起動設定を変更し、再起動するか確認します。パッケージやコードを更新するときは `off` にして再起動してから作業し、作業後に `on` に戻します。
+`aif-pedalboard-overlay-mode on` / `off` は起動設定を変更し、対話端末では再起動するか確認します。変更は再起動後に反映されます。パッケージやコードを更新するときは `off` にして再起動してから作業し、作業後に `on` に戻します。
 
-OverlayFS 有効時は、ルートファイルシステムへの変更が再起動で消えます。AIFPB の設定 (`~/.config/aif-pedalboard/`) やアセット (`/var/lib/aif-pedalboard/assets/`) も現在はルートファイルシステム上にあるため、OverlayFS 有効後に加えた変更や保存したファイルは再起動後に残りません。これらを継続して編集・追加する場合は、別の永続ストレージへの配置設定が必要です。現時点ではその設定はインストーラに含まれません。
+OverlayFS が有効で永続領域への接続を設定していないときは、電源断の前でも RAM 上の変更は失われます。大切なプリセットやアセットは別途バックアップしてください。
 
 ## 参照
 

@@ -74,7 +74,7 @@ AIFPB_ASSET_DIR=/var/lib/aif-pedalboard/assets
 
 `K6` is the actual ALSA card ID. The current installer detects a connected full-duplex card and generates these values, but it does not detect hot swaps or configure channel counts and loop mappings. To change the AIF after installation, follow [Changing the audio interface](audio-configuration.md).
 
-The installer checks the ToobAmp LV2 plugin URIs included with PiPedal. The default project uses the ToobAmp factory Cab IR `Modern UK 001.wav`, which the installer makes available to AIFPB. NAM model files are not included; place a `.nam` file under `/var/lib/aif-pedalboard/assets/NeuralAmpModels/` and select it in the Web UI preset settings. Additional Cab IRs and reverb IRs can be placed under `/var/lib/aif-pedalboard/assets/CabIR/` and `/var/lib/aif-pedalboard/assets/ReverbImpulseFiles/`, respectively. The project uses `ZynAlienWah` as a Carla internal plugin; whether the KXStudio Carla package provides it still needs confirmation on a clean RP4B Trixie system.
+The installer checks the ToobAmp LV2 plugin URIs included with PiPedal. The default project uses the ToobAmp factory Cab IR `Modern UK 001.wav`, which the installer makes available to AIFPB. NAM model files are not included; place a `.nam` file under `/var/lib/aif-pedalboard/assets/NeuralAmpModels/` and select it in the Web UI preset settings. Additional Cab IRs and reverb IRs can be placed under `/var/lib/aif-pedalboard/assets/CabIR/` and `/var/lib/aif-pedalboard/assets/ReverbImpulseFiles/`, respectively. The Carla project uses the `ZynAlienWah` internal plugin.
 
 ## Services and Web UI
 
@@ -91,13 +91,41 @@ For Web UI operation, see the [Web UI user guide](web-ui.md).
 
 ## OverlayFS
 
-`install.sh` does not configure OverlayFS. After verifying audio input and output, the Web UI, MIDI, and Bluetooth, enable it if needed through Raspberry Pi OS configuration:
+OverlayFS redirects writes to the root filesystem into a temporary area in RAM and discards them at reboot or power-off. It can reduce writes to the SD card in write-heavy use and prevent runtime changes and temporary files from carrying over to the next boot. After an unexpected power loss, the protected root filesystem returns to its startup state. OverlayFS is not a backup and does not protect data from SD card or hardware failure. See the [official Raspberry Pi explanation](https://www.raspberrypi.com/documentation/computers/configuration.html#enable-or-disable-overlay-file-system).
 
-```sh
-sudo raspi-config
-```
+### Protected areas and persistent storage
 
-Select `4 Performance Options > P2 Overlay File System` and enable the Overlay File System. Leave boot partition write protection disabled so `aif-pedalboard-overlay-mode` can update the boot settings. Reboot after changing the setting. See the [official Raspberry Pi Overlay File System instructions](https://www.raspberrypi.com/documentation/computers/configuration.html#enable-or-disable-overlay-file-system).
+The protected area is the root filesystem covered by OverlayFS. In the standard setup, this is `/`; locations mounted as separate filesystems follow the storage mounted there. `/boot/firmware` is a separate boot partition, and its write protection is configured separately from the root OverlayFS.
+
+Persistent storage is writable storage whose changes survive a reboot. It must be outside the RAM upper layer, for example on a separate writable partition, USB storage, or network storage.
+
+The repository's default paths are:
+
+| AIFPB contents | Path | With standard OverlayFS enabled |
+| --- | --- | --- |
+| Application code and DSP executable | `/usr/local/lib/aif-pedalboard/` | Protected; turn OverlayFS off and reboot before updating |
+| Shared Carla template | `/usr/local/share/aif-pedalboard/` | Protected |
+| User settings, Carla project, and presets | `~/.config/aif-pedalboard/` | Protected; changes made with OverlayFS on are discarded at reboot |
+| NAM, additional Cab IR, and reverb IR files | `/var/lib/aif-pedalboard/assets/` | Protected; files added with OverlayFS on are discarded at reboot |
+| Helper commands | `~/bin/` | Protected |
+| OS and systemd settings | `/etc/` and other paths on root | Protected |
+| Boot files | `/boot/firmware/` | Separate setting; enabling boot partition write protection prevents edits |
+
+The default setup has no persistent storage configured for AIFPB settings or audio assets. Enabling OverlayFS alone will not preserve NAM, IR, or preset changes.
+
+### Before enabling OverlayFS
+
+`install.sh` does not enable OverlayFS automatically. If it did so immediately after installation, settings and assets added later would disappear at reboot. The persistent partition or external storage also depends on the SD card layout and the user's storage needs. Having the installer choose and move data could hide existing files or cause capacity and boot-time mount failures.
+
+If you do not plan to configure persistent storage, leave OverlayFS disabled. If you want to use it, follow these steps:
+
+1. Run `install.sh` with OverlayFS disabled and verify audio, the Web UI, MIDI, Bluetooth, and the TUI.
+2. Prepare a writable separate partition or external storage for data. Configure it to mount reliably at boot using its UUID or another stable identifier in `/etc/fstab`. The device path and UUID differ by system.
+3. Copy the data you want to keep from `~/.config/aif-pedalboard/` and/or `/var/lib/aif-pedalboard/assets/` to the persistent storage. Connect the original paths to those locations with bind mounts or symlinks, and make sure the mounts are available before AIFPB user services start. If you change the asset path, update `AIFPB_ASSET_DIR` in `audio-interface.env` as well.
+4. Reboot once with OverlayFS disabled and verify that settings, presets, models, and IRs can be read and written. Then enable OverlayFS, reboot, and verify that the data remains available.
+5. Open Raspberry Pi OS configuration and select `4 Performance Options > P2 Overlay File System` to enable Overlay File System. Leave boot partition write protection disabled. Reboot to apply the setting.
+
+For a simple setup without persistent storage, run `aif-pedalboard-overlay-mode off` and reboot before making settings or asset changes you want to keep. Enable OverlayFS again after those changes.
 
 Check the status with:
 
@@ -105,9 +133,9 @@ Check the status with:
 aif-pedalboard-overlay-mode status
 ```
 
-The `on` and `off` commands change the boot setting and ask whether to reboot. Before updating packages or code, run `off` and reboot; after the update, run `on` again.
+The `aif-pedalboard-overlay-mode on` and `off` commands change the boot setting and ask whether to reboot in an interactive terminal. The change takes effect after reboot. Before updating packages or code, run `off` and reboot; after the update, run `on` again.
 
-With OverlayFS enabled, changes to the root filesystem are discarded at reboot. AIFPB settings (`~/.config/aif-pedalboard/`) and assets (`/var/lib/aif-pedalboard/assets/`) are also on the root filesystem, so changes and newly saved files will not persist across reboots. Keeping them editable requires configuring persistent storage separately. The installer does not configure that storage.
+If OverlayFS is enabled without a persistent data mount, changes in RAM are lost even after an unexpected power loss. Keep a separate backup of important presets and assets.
 
 ## References
 
