@@ -56,11 +56,11 @@ sudo usermod -aG audio "$USER"
 systemctl --user show aif-pedalboard.service -p LimitRTPRIO -p LimitMEMLOCK
 ```
 
-コードは `/usr/local/lib/aif-pedalboard/`、設定は `~/.config/aif-pedalboard/` に配置されます。接続中の ALSA 全二重カードを調べて `audio-interface.env` を生成し、複数候補では選択を求めます。初期 Carla プロジェクトと `Default` プリセットを配置し、関連サービスを有効にします。補助コマンドは `~/bin/` に配置されます。PiPedal の `pipedald.service` は AIFPB と音声デバイスが競合しないよう停止・無効化されます。既存の AIFPB 設定や同名コマンドは置き換わるため、必要なデータは事前に保存してください。
+コードは `/usr/local/lib/aif-pedalboard/`、設定は通常 `~/.config/aif-pedalboard/` に配置されます。`/srv/aif-pedalboard` または `AIFPB_DATA_DIR` で指定した永続領域がマウント済みの場合、設定とアセットをそこへ置き、ユーザ設定パスをリンクします。既存の設定とアセットは永続領域上の同名ファイルを上書きせずにコピーします。接続中の ALSA 全二重カードを調べて `audio-interface.env` を生成し、複数候補では選択を求めます。初期 Carla プロジェクトと `Default` プリセットを配置し、関連サービスを有効にします。補助コマンドは `~/bin/` に配置されます。PiPedal の NAM / IR アップロード先を AIFPB と共有し、元のディレクトリはバックアップとして残します。AIFPB と音声デバイスが競合しないよう、PiPedal の `pipedald.service` は停止・無効化されます。
 
 ## オーディオ設定とプラグイン
 
-設定を確認します。
+設定を確認します。次のアセットパスは永続データ領域を使わない場合の既定値です。`/srv/aif-pedalboard` をマウントしている場合は、その配下のパスになります。
 
 ```sh
 cat ~/.config/aif-pedalboard/audio-interface.env
@@ -81,7 +81,7 @@ AIFPB_ASSET_DIR=/var/lib/aif-pedalboard/assets
 
 `K6` は ALSA の実カード ID です。現行インストーラは接続中の全二重カードを検出して値を作成しますが、ホットスワップやチャンネル数・ループ割り当ての設定には対応していません。導入後に AIF を交換する場合は[オーディオ機器と全体設定](audio-configuration-ja.md)の手順を参照してください。
 
-PiPedal パッケージに含まれる ToobAmp LV2 プラグインをインストーラが URI で確認します。既定プロジェクトが使う `Modern UK 001.wav` は ToobAmp 付属の Cab IR から参照できるようにします。NAM モデル本体はインストーラに含まれません。使用する `.nam` ファイルを `/var/lib/aif-pedalboard/assets/NeuralAmpModels/` に置き、Web UI のプリセット設定で選択してください。追加の Cab IR と Reverb IR はそれぞれ `/var/lib/aif-pedalboard/assets/CabIR/`、`/var/lib/aif-pedalboard/assets/ReverbImpulseFiles/` に配置できます。
+PiPedal パッケージに含まれる ToobAmp LV2 プラグインをインストーラが URI で確認します。既定プロジェクトが使う `Modern UK 001.wav` は ToobAmp 付属の Cab IR から参照できるようにします。NAM モデル本体は AIFPB に同梱しません。インストーラは PiPedal の `NeuralAmpModels`、`CabIR`、`ReverbImpulseFiles` のアップロード先を AIFPB と共有するため、NAM と IR は両方のアプリから利用できます。永続データ領域をマウントしていない場合は `/var/lib/aif-pedalboard/assets/` に保存し、`/srv/aif-pedalboard` がマウント済みの場合は `/srv/aif-pedalboard/assets/` と設定ディレクトリを永続領域に配置します。別の USB またはデータ領域を使う場合は、`AIFPB_DATA_DIR=/path/to/mount sh install.sh` のように実行してください。OverlayFS 有効時は OverlayFS を無効にしてから AIFPB を導入・更新してください。永続マウントがない場合、OverlayFS 有効中に追加・変更したファイルは再起動後に残りません。LV2 プラグイン本体はシステムパッケージとして導入され、共有アセット領域には含まれません。Carla プロジェクトでは `ZynAlienWah` 内蔵プラグインを使います。
 
 ## サービスと Web UI の確認
 

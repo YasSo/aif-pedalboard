@@ -25,19 +25,29 @@ SD カードの分割が必要なのは、SD カード上に OverlayFS の外へ
 
 永続ストレージとは、再起動しても書き込み内容が残る保存領域です。OverlayFS の RAM 側ではなく、書き込み可能な別パーティション、USB ストレージ、ネットワークストレージなどに置きます。
 
+インストーラは、実行時に `/srv/aif-pedalboard` がマウントされていれば永続領域として使います。別の USB またはデータファイルシステムを使う場合は `AIFPB_DATA_DIR` でマウント先を指定します。永続領域がマウントされていなければ、通常の root ファイルシステム上のパスを使います。
+
 このリポジトリの標準配置は次の通りです。
 
 | AIFPB の内容 | 配置先 | 標準 OverlayFS 有効時 |
 | --- | --- | --- |
 | アプリケーションコード、DSP 実行ファイル | `/usr/local/lib/aif-pedalboard/` | 保護対象。更新は `off` にして再起動後に行う |
 | 共有 Carla テンプレート | `/usr/local/share/aif-pedalboard/` | 保護対象 |
-| ユーザー設定、Carla プロジェクト、プリセット | `~/.config/aif-pedalboard/` | 保護対象。OverlayFS 有効中の変更は再起動で消える |
-| NAM、追加 Cab IR、Reverb IR | `/var/lib/aif-pedalboard/assets/` | 保護対象。OverlayFS 有効中に追加したファイルは再起動で消える |
+| ユーザー設定、Carla プロジェクト、プリセット | `~/.config/aif-pedalboard/`（永続領域設定時は `<mount>/config/`） | 永続領域なしでは保護対象。マウント済み領域に置いた場合は永続 |
+| NAM、追加 Cab IR、Reverb IR | `/var/lib/aif-pedalboard/assets/`（永続領域設定時は `<mount>/assets/`） | 永続領域なしでは保護対象。マウント済み領域に置いた場合は永続 |
 | 補助コマンド | `~/bin/` | 保護対象 |
 | OS / systemd 設定 | `/etc/` などルート内 | 保護対象 |
 | 起動ファイル | `/boot/firmware/` | 別設定。Boot partition の書き込み保護を有効にすると変更できない |
 
-現在の既定構成には、AIFPB の設定や音声アセット用の永続ストレージはありません。したがって、OverlayFS を有効にするだけでは NAM、IR、プリセットなどを永続化できません。
+永続領域をマウントしない場合、AIFPB の設定と音声アセットは root ファイルシステムに保存されます。OverlayFS 有効中の変更は再起動後に残りません。
+
+### PiPedal と NAM / IR を共有する
+
+インストーラは `NeuralAmpModels`、`CabIR`、`ReverbImpulseFiles` を AIFPB と PiPedal で共有します。PiPedal の `/var/pipedal/audio_uploads/` 以下にある該当パスを AIFPB のアセット先へリンクします。既存の PiPedal ファイルは共有先へコピーし、元のディレクトリは `.aif-pedalboard-backup` を付けて残します。PiPedal のアップロード用グループがあれば AIFPB 実行ユーザーを追加し、両方のアプリから読み書きできるようにします。新しいグループ設定を反映するため、導入後に再起動してください。
+
+OverlayFS を無効にし、データ領域をマウントしない場合、共有ファイルは root ファイルシステムに保存され、通常の再起動後も残ります。OverlayFS 有効でデータ領域がない場合、実行中に追加した変更は再起動後に破棄されます。永続化する場合は、インストール前に書き込み可能な USB またはデータパーティションをマウントしてください。既定のマウント先は `/srv/aif-pedalboard` です。別のマウント先では `AIFPB_DATA_DIR=/path/to/mount sh install.sh` を実行します。インストーラは設定と共有アセットをマウント先に置き、両アプリを同じアセットへ接続します。
+
+LV2 プラグイン本体は共有アセット領域には置きません。プラグインのパッケージ導入・更新は OverlayFS を無効にして行います。Carla プロジェクトや AIFPB のプリセット設定は、AIFPB 設定ディレクトリを永続領域にした場合に保存されます。
 
 永続領域への書き込み中に電源が切れると、書き込み対象のファイルが壊れる可能性があります。そのため、プリセットは番号ごとの小さな JSON ファイルに分け、1件の破損が他のプリセットへ広がらないようにします。設定やプリセットの書き込みでは一時ファイルを完成させてから置き換え、読み込み時に形式と内容を検証します。各プリセットには永続領域上の直前の正常コピーを保持し、さらに保護領域にある初期プリセットを最後の復旧元として使います。初期プリセットはユーザーが保存した最新の変更を含まないため、重要な設定・プリセットは別媒体にも定期的にバックアップしてください。
 
@@ -133,7 +143,7 @@ sudo lsblk -f "$DISK"
 
    マウントに失敗した場合は OverlayFS を有効にせず、`/etc/fstab` の UUID とファイルシステム種別を直します。`mount -a` が成功し、`findmnt` が新しいデータパーティションを示してから、AIFPB データをこの領域へ配置してください。
 
-8. OverlayFS はまだ無効のまま、`/srv/aif-pedalboard` がマウントされている状態で、まだ取得していなければリポジトリを clone して AIFPB を導入し、設定とアセットの保存先を永続領域へ移します。次の例では設定ディレクトリ全体を永続化し、AIFPB のアセット保存先も data パーティションにします。
+8. OverlayFS はまだ無効のまま、`/srv/aif-pedalboard` がマウントされている状態で、まだ取得していなければリポジトリを clone して AIFPB を導入します。インストーラがこのマウントを検出し、設定と共有アセットを永続領域に置き、PiPedal の NAM / IR 保存先も同じ領域へ接続します。
 
    ```sh
    sudo apt-get update
@@ -143,29 +153,18 @@ sudo lsblk -f "$DISK"
    fi
    cd "$HOME/aif-pedalboard"
    sh install.sh
-
-   systemctl --user stop aif-pedalboard-web.service aif-pedalboard-midi.service aif-pedalboard-loop-dsp.service aif-pedalboard.service
-   sudo systemctl stop "aif-pedalboard-display@$(id -un).service"
-
-   sudo mkdir -p /srv/aif-pedalboard/config /srv/aif-pedalboard/assets
-   sudo cp -a "$HOME/.config/aif-pedalboard/." /srv/aif-pedalboard/config/
-   sudo cp -a /var/lib/aif-pedalboard/assets/. /srv/aif-pedalboard/assets/
-   sudo chown -R "$(id -un):$(id -gn)" /srv/aif-pedalboard
-
-   sed -i 's|^AIFPB_ASSET_DIR=.*|AIFPB_ASSET_DIR=/srv/aif-pedalboard/assets|' /srv/aif-pedalboard/config/audio-interface.env
-   mv "$HOME/.config/aif-pedalboard" "$HOME/.config/aif-pedalboard.rootfs-backup"
-   ln -s /srv/aif-pedalboard/config "$HOME/.config/aif-pedalboard"
    ```
 
-   コピーにより、AIFPB が配置した初期ファイルと既存の設定・アセットを保ちます。元の設定ディレクトリは root ファイルシステム上にバックアップとして残し、symlink を使って以後の設定・プリセット保存を SD の data パーティションへ向けます。NAM や IR のアップロード先も `AIFPB_ASSET_DIR` により同じ領域になります。再起動前にリンクとマウントを確認します。
+   既存の AIFPB 設定とアセットは、data パーティション上の同名ファイルを上書きせずにコピーします。元の設定ディレクトリは `~/.config/aif-pedalboard.rootfs-backup`、PiPedal の以前のアップロードディレクトリは `.aif-pedalboard-backup` 付きで残ります。再起動前にマウントとリンク先を確認します。
 
    ```sh
    findmnt /srv/aif-pedalboard
    readlink -f "$HOME/.config/aif-pedalboard"
    grep '^AIFPB_ASSET_DIR=' "$HOME/.config/aif-pedalboard/audio-interface.env"
+   readlink -f /var/pipedal/audio_uploads/NeuralAmpModels
    ```
 
-   `systemctl --user stop` が unit 未ロードと表示した場合は続行してください。まだ起動していないサービスは停止不要です。次の手順で永続パスを確認するまで OverlayFS は有効にしないでください。
+   次の手順で永続パスを確認するまで OverlayFS は有効にしないでください。
 9. OverlayFS を無効のまま再起動し、設定、プリセット、モデル、IR が読み書きできることを確認します。続けて OverlayFS を有効にした状態でも再起動し、データが残ることを確認します。
 10. Raspberry Pi OS の設定を開き、`4 Performance Options > P2 Overlay File System` で Overlay File System を有効にします。ここでは root OverlayFS と Boot partition の書き込み保護を別々に選べます。`aif-pedalboard-overlay-mode on/off` を使う場合は Boot partition の書き込み保護を無効にします。保護を有効にする場合は、OverlayFS の切替にも `raspi-config` を使います。選択後に再起動します。
 

@@ -52,11 +52,11 @@ You can change this setting later with `sudo dpkg-reconfigure jackd2`. See the [
 
 The installer also sets real-time scheduling and memory-lock limits on the systemd user manager for the account running AIFPB (`LimitRTPRIO=95`, `LimitMEMLOCK=infinity`). Reboot after installation so the user manager starts with these limits. Verify them with `systemctl --user show aif-pedalboard.service -p LimitRTPRIO -p LimitMEMLOCK`.
 
-Application code is installed in `/usr/local/lib/aif-pedalboard/`; settings go in `~/.config/aif-pedalboard/`. The installer detects full-duplex ALSA cards and generates `audio-interface.env`; it asks you to choose if there is more than one candidate. It installs the initial Carla project and `Default` preset, then enables the related services. Helper commands are installed in `~/bin/`. Existing AIFPB settings and commands with matching names are replaced, so save anything you need first. The installer stops and disables PiPedal's `pipedald.service` to prevent it from competing with AIFPB for the audio device.
+Application code is installed in `/usr/local/lib/aif-pedalboard/`; settings normally go in `~/.config/aif-pedalboard/`. If `/srv/aif-pedalboard` or `AIFPB_DATA_DIR` points to a mounted data filesystem, the installer places settings and assets there and links the user configuration path to it. Existing settings and assets are copied without overwriting files already on the data filesystem. The installer detects full-duplex ALSA cards and generates `audio-interface.env`; it asks you to choose if there is more than one candidate. It installs the initial Carla project and `Default` preset, then enables the related services. Helper commands are installed in `~/bin/`. The installer shares PiPedal's NAM and IR upload directories with AIFPB, retains their original directories as backups, and stops and disables PiPedal's `pipedald.service` so it cannot compete for the audio device.
 
 ## Audio settings and plugins
 
-Review the generated settings and detected ALSA cards:
+Review the generated settings and detected ALSA cards. The asset path shown below is the default when no persistent data mount is configured; with `/srv/aif-pedalboard` mounted, it points under that mount instead.
 
 ```sh
 cat ~/.config/aif-pedalboard/audio-interface.env
@@ -77,7 +77,7 @@ AIFPB_ASSET_DIR=/var/lib/aif-pedalboard/assets
 
 `K6` is the actual ALSA card ID. The current installer detects a connected full-duplex card and generates these values, but it does not detect hot swaps or configure channel counts and loop mappings. To change the AIF after installation, follow [Changing the audio interface](audio-configuration.md).
 
-The installer checks the ToobAmp LV2 plugin URIs included with PiPedal. The default project uses the ToobAmp factory Cab IR `Modern UK 001.wav`, which the installer makes available to AIFPB. NAM model files are not included; place a `.nam` file under `/var/lib/aif-pedalboard/assets/NeuralAmpModels/` and select it in the Web UI preset settings. Additional Cab IRs and reverb IRs can be placed under `/var/lib/aif-pedalboard/assets/CabIR/` and `/var/lib/aif-pedalboard/assets/ReverbImpulseFiles/`, respectively. The Carla project uses the `ZynAlienWah` internal plugin.
+The installer checks the ToobAmp LV2 plugin URIs included with PiPedal. The default project uses the ToobAmp factory Cab IR `Modern UK 001.wav`, which the installer makes available to AIFPB. NAM model files are not bundled with AIFPB. The installer shares PiPedal's `NeuralAmpModels`, `CabIR`, and `ReverbImpulseFiles` upload folders with AIFPB, so NAM and IR files are available to both applications. Without a mounted data filesystem, these files are stored under `/var/lib/aif-pedalboard/assets/`; when `/srv/aif-pedalboard` is mounted, the installer stores them under `/srv/aif-pedalboard/assets/` and also places AIFPB settings on that persistent filesystem. For a different mounted USB or data filesystem, run `AIFPB_DATA_DIR=/path/to/mount sh install.sh`. With OverlayFS enabled, install or update AIFPB while OverlayFS is disabled; without a persistent mount, runtime file changes are discarded after reboot. LV2 plugin binaries are installed as system packages and are not part of the shared asset directory. The Carla project uses the `ZynAlienWah` internal plugin.
 
 ## Services and Web UI
 

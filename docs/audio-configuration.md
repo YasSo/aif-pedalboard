@@ -24,7 +24,7 @@ At startup, AIFPB creates a default channel assignment when the configured inter
    cat /proc/asound/cards
    ```
 
-3. Regenerate the audio interface settings. The helper selects the only full-duplex card, or prompts when there are several. `--force` backs up the current settings next to the file before replacing them:
+3. Regenerate the audio interface settings. The helper selects the only full-duplex card, or prompts when there are several. `--force` backs up the current settings next to the file before replacing them and keeps the existing asset directory:
 
    ```sh
    aif-pedalboard-configure-audio-interface --force

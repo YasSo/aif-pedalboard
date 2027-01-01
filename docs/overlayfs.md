@@ -25,19 +25,29 @@ The protected area is the root filesystem covered by OverlayFS. In the standard 
 
 Persistent storage is writable storage whose changes survive a reboot. It must be outside the RAM upper layer, for example on a separate writable partition, USB storage, or network storage.
 
+The installer uses `/srv/aif-pedalboard` as persistent storage when it is mounted during installation. Set `AIFPB_DATA_DIR` to another mounted USB or data filesystem to use a different location. Without a mounted data filesystem, the installer uses the normal root-filesystem paths below.
+
 The repository's default paths are:
 
 | AIFPB contents | Path | With standard OverlayFS enabled |
 | --- | --- | --- |
 | Application code and DSP executable | `/usr/local/lib/aif-pedalboard/` | Protected; turn OverlayFS off and reboot before updating |
 | Shared Carla template | `/usr/local/share/aif-pedalboard/` | Protected |
-| User settings, Carla project, and presets | `~/.config/aif-pedalboard/` | Protected; changes made with OverlayFS on are discarded at reboot |
-| NAM, additional Cab IR, and reverb IR files | `/var/lib/aif-pedalboard/assets/` | Protected; files added with OverlayFS on are discarded at reboot |
+| User settings, Carla project, and presets | `~/.config/aif-pedalboard/` (or `<data mount>/config/` when configured) | Protected without a data mount; persistent when stored on the mounted data filesystem |
+| NAM, additional Cab IR, and reverb IR files | `/var/lib/aif-pedalboard/assets/` (or `<data mount>/assets/` when configured) | Protected without a data mount; persistent when stored on the mounted data filesystem |
 | Helper commands | `~/bin/` | Protected |
 | OS and systemd settings | `/etc/` and other paths on root | Protected |
 | Boot files | `/boot/firmware/` | Separate setting; enabling boot partition write protection prevents edits |
 
-The default setup has no persistent storage configured for AIFPB settings or audio assets. Enabling OverlayFS alone will not preserve NAM, IR, or preset changes.
+Without a mounted data filesystem, AIFPB settings and audio assets remain on the root filesystem. With OverlayFS enabled, their changes are discarded at reboot.
+
+### Share NAM and IR files with PiPedal
+
+The installer shares the `NeuralAmpModels`, `CabIR`, and `ReverbImpulseFiles` directories between AIFPB and PiPedal. PiPedal's corresponding paths under `/var/pipedal/audio_uploads/` link to AIFPB's asset directory. Existing PiPedal files are copied into the shared directories, and the original directories are retained with an `.aif-pedalboard-backup` suffix. The Pi user is added to PiPedal's upload group when that group is available so both applications can read and write shared files; reboot after installation to apply the new group membership.
+
+With OverlayFS disabled and no data mount, the shared files are stored on the root filesystem and survive normal reboots. With OverlayFS enabled and no data mount, file changes are temporary and are discarded at reboot. For persistent shared files, mount a writable USB or data partition before installation. The default data mount is `/srv/aif-pedalboard`; for another mount, run `AIFPB_DATA_DIR=/path/to/mount sh install.sh`. The installer places AIFPB settings and shared assets under the mounted filesystem and points both applications at the shared assets.
+
+LV2 plugin binaries are not stored in the shared asset directory. Install or update plugin packages with OverlayFS disabled, then reboot. AIFPB's Carla project and preset configuration are stored with the AIFPB settings, so they persist when the settings directory is on the data mount.
 
 If power is removed while persistent storage is being written, the file being written may be damaged. Presets are therefore stored as small JSON files, one per preset number, limiting damage to a single preset. Writes complete a temporary file before replacing the target, and readers validate file format and contents. Each preset keeps its previous known-good copy on persistent storage; the initial presets in the protected area are the final recovery source. Those initial presets do not include the latest user changes, so important settings and presets should also be backed up to separate media.
 
@@ -133,7 +143,7 @@ The 16 GiB boundary and partition numbers are illustrative. Use the root partiti
 
    If the mount fails, keep OverlayFS disabled and correct the UUID or filesystem type in `/etc/fstab`. Only place AIFPB data on this partition after `mount -a` succeeds and `findmnt` shows the new data partition.
 
-8. With OverlayFS still disabled and `/srv/aif-pedalboard` mounted, clone the repository if you have not already done so, install AIFPB, and place its live settings and assets on the persistent partition. This example makes the whole settings directory persistent and points AIFPB's asset setting at the data partition:
+8. With OverlayFS still disabled and `/srv/aif-pedalboard` mounted, clone the repository if you have not already done so and install AIFPB. The installer detects this mount, places settings and shared assets on it, and connects PiPedal's NAM / IR upload folders to the same asset directories:
 
    ```sh
    sudo apt-get update
@@ -143,33 +153,22 @@ The 16 GiB boundary and partition numbers are illustrative. Use the root partiti
    fi
    cd "$HOME/aif-pedalboard"
    sh install.sh
-
-   systemctl --user stop aif-pedalboard-web.service aif-pedalboard-midi.service aif-pedalboard-loop-dsp.service aif-pedalboard.service
-   sudo systemctl stop "aif-pedalboard-display@$(id -un).service"
-
-   sudo mkdir -p /srv/aif-pedalboard/config /srv/aif-pedalboard/assets
-   sudo cp -a "$HOME/.config/aif-pedalboard/." /srv/aif-pedalboard/config/
-   sudo cp -a /var/lib/aif-pedalboard/assets/. /srv/aif-pedalboard/assets/
-   sudo chown -R "$(id -un):$(id -gn)" /srv/aif-pedalboard
-
-   sed -i 's|^AIFPB_ASSET_DIR=.*|AIFPB_ASSET_DIR=/srv/aif-pedalboard/assets|' /srv/aif-pedalboard/config/audio-interface.env
-   mv "$HOME/.config/aif-pedalboard" "$HOME/.config/aif-pedalboard.rootfs-backup"
-   ln -s /srv/aif-pedalboard/config "$HOME/.config/aif-pedalboard"
    ```
 
-   The copy preserves the files installed by AIFPB and any settings or assets already present. The backup directory stays on the root filesystem; the symlink makes future configuration and preset writes go to the SD data partition. `AIFPB_ASSET_DIR` sends NAM and IR uploads there as well. Confirm the links and mount before rebooting:
+   Existing AIFPB configuration and assets are copied without overwriting files already on the data partition. The previous settings directory is retained as `~/.config/aif-pedalboard.rootfs-backup`; PiPedal's previous upload directories are retained with an `.aif-pedalboard-backup` suffix. Confirm the mount, settings link, and shared asset link before rebooting:
 
    ```sh
    findmnt /srv/aif-pedalboard
    readlink -f "$HOME/.config/aif-pedalboard"
    grep '^AIFPB_ASSET_DIR=' "$HOME/.config/aif-pedalboard/audio-interface.env"
+   readlink -f /var/pipedal/audio_uploads/NeuralAmpModels
    ```
 
-   If the `systemctl --user stop` command reports a unit is not loaded, continue; a service that has not started yet needs no stopping. Keep OverlayFS disabled until the next step verifies the persistent paths.
+   Keep OverlayFS disabled until the next step verifies the persistent paths.
 9. Reboot with OverlayFS disabled and verify settings, presets, models, and IRs can be read and written. Then enable OverlayFS and reboot again to verify the data remains available.
 10. Open Raspberry Pi OS configuration and select `4 Performance Options > P2 Overlay File System` to enable Overlay File System. This menu lets you choose root OverlayFS and boot partition write protection separately. Leave boot partition write protection disabled if you plan to use `aif-pedalboard-overlay-mode on/off`. If you enable boot protection, use `raspi-config` to switch OverlayFS as well. Reboot to apply the settings.
 
-If you do not plan to configure persistent storage, leave OverlayFS disabled. The installer does not choose a partition size or move user data because those choices depend on the SD card and the files to preserve. For USB storage, identify its existing filesystem and device ID, configure a stable UUID-based `/etc/fstab` mount, and follow steps 8–10 above.
+If you do not plan to configure persistent storage, leave OverlayFS disabled for normal saved changes, or enable OverlayFS to discard runtime changes at each reboot. The installer does not choose a partition size or change mounts. For USB storage, identify its existing filesystem and device ID, configure a stable UUID-based `/etc/fstab` mount, then run `AIFPB_DATA_DIR=/path/to/mount sh install.sh` while OverlayFS is disabled.
 
 For a simple setup without persistent storage, run `aif-pedalboard-overlay-mode off` and reboot before making settings or asset changes you want to keep. Enable OverlayFS again after those changes.
 

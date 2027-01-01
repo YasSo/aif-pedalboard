@@ -31,11 +31,19 @@ def main():
     parser.add_argument('--buffer-size', type=int, default=256)
     parser.add_argument('--periods', type=int, default=3)
     parser.add_argument('--rt-priority', type=int, default=80)
-    parser.add_argument('--asset-dir', default='/var/lib/aif-pedalboard/assets')
+    parser.add_argument('--asset-dir', help='Asset root; preserves the current value when omitted')
     args = parser.parse_args()
     output = Path(args.output).expanduser()
     if output.exists() and not args.force:
         sys.exit(f'設定を保持しました。すでに存在します: {output}\n置き換える場合は --force を指定してください。')
+    asset_dir = args.asset_dir
+    if asset_dir is None and output.is_file():
+        for line in output.read_text().splitlines():
+            if line.startswith('AIFPB_ASSET_DIR='):
+                asset_dir = line.partition('=')[2]
+                break
+    if not asset_dir:
+        asset_dir = '/var/lib/aif-pedalboard/assets'
     available = cards()
     if not available:
         sys.exit('全二重の ALSA カードが見つかりません。USB オーディオ機器を接続して再実行してください。')
@@ -69,7 +77,7 @@ def main():
                f'AIFPB_ALSA_DEVICE=hw:{card_id}\nAIFPB_ALSA_CARD_ID={card_id}\n'
                f'AIFPB_SAMPLE_RATE={args.sample_rate}\nAIFPB_BUFFER_SIZE={args.buffer_size}\n'
                f'AIFPB_PERIODS={args.periods}\nAIFPB_RT_PRIORITY={args.rt_priority}\n'
-               f'AIFPB_ASSET_DIR={args.asset_dir}\nAIFPB_ALLOWED_HOSTS=\n')
+               f'AIFPB_ASSET_DIR={asset_dir}\nAIFPB_ALLOWED_HOSTS=\n')
     temporary = output.with_name(output.name + '.tmp')
     temporary.write_text(content)
     os.chmod(temporary, 0o600)

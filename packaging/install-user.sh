@@ -5,7 +5,8 @@ repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 user_home=${HOME:?HOME must be set}
 lib_dir=/usr/local/lib/aif-pedalboard
 share_dir=/usr/local/share/aif-pedalboard
-config_dir="$user_home/.config/aif-pedalboard"
+user_config_dir="$user_home/.config/aif-pedalboard"
+config_dir="$user_config_dir"
 unit_dir="$user_home/.config/systemd/user"
 display_unit_dir=/etc/systemd/system
 install_tmp=$(mktemp -d /tmp/aif-pedalboard-install.XXXXXX)
@@ -24,6 +25,29 @@ esac
 if [ "$(dpkg --print-architecture)" != arm64 ]; then
     echo "Raspberry Pi OS / Debian Trixie が必要です。" >&2
     exit 1
+fi
+
+if [ "$(findmnt -n -o FSTYPE / 2>/dev/null || true)" = overlay ]; then
+    echo "root OverlayFS が有効です。OverlayFS を無効にして再起動してからインストーラを実行してください。" >&2
+    exit 1
+fi
+
+# A mounted data partition makes settings and audio assets persistent. Set
+# AIFPB_DATA_DIR to use a different mounted USB or data filesystem.
+data_root=${AIFPB_DATA_DIR:-}
+if [ -z "$data_root" ] && mountpoint -q /srv/aif-pedalboard; then
+    data_root=/srv/aif-pedalboard
+fi
+if [ -n "$data_root" ]; then
+    data_root=$(realpath -m "$data_root")
+    if ! mountpoint -q "$data_root"; then
+        echo "永続データ領域がマウントされていません: $data_root" >&2
+        exit 1
+    fi
+    config_dir="$data_root/config"
+    asset_root="$data_root/assets"
+else
+    asset_root=/var/lib/aif-pedalboard/assets
 fi
 
 sudo apt-get update
@@ -94,6 +118,9 @@ else
     install -m 0644 "$pipedal_download" "$pipedal_deb"
 fi
 sudo apt-get install -y "$pipedal_deb"
+if systemctl is-enabled --quiet pipedald.service || systemctl is-active --quiet pipedald.service; then
+    sudo systemctl disable --now pipedald.service
+fi
 
 for uri in \
     'http://two-play.com/plugins/toob-cab-ir' \
@@ -110,10 +137,85 @@ for uri in \
 done
 
 sudo install -d -m 0755 "$lib_dir" "$share_dir"
-mkdir -p "$config_dir" "$unit_dir"
-asset_root=/var/lib/aif-pedalboard/assets
+mkdir -p "$unit_dir"
+if [ "$config_dir" != "$user_config_dir" ]; then
+    mkdir -p "$(dirname "$user_config_dir")"
+    sudo install -d -m 0755 -o "$(id -un)" -g "$(id -gn)" "$config_dir"
+    if [ -L "$user_config_dir" ]; then
+        current_config=$(realpath -m "$user_config_dir")
+        if [ "$current_config" != "$config_dir" ]; then
+            echo "既存の設定リンクが別の場所を指しています: $user_config_dir -> $current_config" >&2
+            exit 1
+        fi
+    elif [ -d "$user_config_dir" ]; then
+        sudo cp -an "$user_config_dir/." "$config_dir/"
+        backup="$user_config_dir.rootfs-backup"
+        if [ -e "$backup" ] || [ -L "$backup" ]; then
+            echo "設定の退避先がすでにあります。内容を確認してください: $backup" >&2
+            exit 1
+        fi
+        mv "$user_config_dir" "$backup"
+        ln -s "$config_dir" "$user_config_dir"
+    else
+        ln -s "$config_dir" "$user_config_dir"
+    fi
+    sudo chown -R "$(id -un):$(id -gn)" "$config_dir"
+fi
 sudo install -d -m 0755 -o "$(id -un)" -g "$(id -gn)" \
     "$asset_root/NeuralAmpModels" "$asset_root/CabIR" "$asset_root/ReverbImpulseFiles"
+
+# Preserve assets from an earlier AIFPB install when switching to a mounted
+# persistent data directory. cp -n leaves any destination file untouched.
+default_asset_root=/var/lib/aif-pedalboard/assets
+if [ "$asset_root" != "$default_asset_root" ] && [ -d "$default_asset_root" ]; then
+    sudo cp -an "$default_asset_root/." "$asset_root/"
+fi
+
+# Share the same upload folders with PiPedal. Existing PiPedal uploads are
+# copied first, and the original directory is retained as a root-filesystem
+# backup before the shared-path symlink is installed.
+pipedal_upload_root=/var/pipedal/audio_uploads
+pipedal_group_added=0
+if [ ! -d "$pipedal_upload_root" ]; then
+    echo "PiPedal のアセット保存先が見つかりません: $pipedal_upload_root" >&2
+    exit 1
+fi
+if [ -d "$pipedal_upload_root" ]; then
+    for asset_name in NeuralAmpModels CabIR ReverbImpulseFiles; do
+        source_dir="$pipedal_upload_root/$asset_name"
+        shared_dir="$asset_root/$asset_name"
+        if [ -L "$source_dir" ]; then
+            current_target=$(realpath -m "$source_dir")
+            expected_target=$(realpath -m "$shared_dir")
+            if [ "$current_target" != "$expected_target" ]; then
+                echo "PiPedal アセットのリンク先が共有先と異なります: $source_dir -> $current_target" >&2
+                exit 1
+            fi
+        elif [ -d "$source_dir" ]; then
+            sudo cp -an "$source_dir/." "$shared_dir/"
+            backup="$source_dir.aif-pedalboard-backup"
+            if [ -e "$backup" ] || [ -L "$backup" ]; then
+                echo "PiPedal アセットの退避先がすでにあります。内容を確認してください: $backup" >&2
+                exit 1
+            fi
+            sudo mv "$source_dir" "$backup"
+            sudo ln -s "$shared_dir" "$source_dir"
+        else
+            sudo ln -s "$shared_dir" "$source_dir"
+        fi
+    done
+
+    pipedal_group=$(stat -c %G "$pipedal_upload_root" 2>/dev/null || true)
+    if [ -n "$pipedal_group" ] && getent group "$pipedal_group" >/dev/null 2>&1; then
+        sudo chgrp -R "$pipedal_group" "$asset_root"
+        sudo chmod -R g+rwX "$asset_root"
+        sudo find "$asset_root" -type d -exec chmod g+s {} +
+        if ! id -nG "$(id -un)" | tr ' ' '\n' | grep -Fxq "$pipedal_group"; then
+            sudo usermod -a -G "$pipedal_group" "$(id -un)"
+            pipedal_group_added=1
+        fi
+    fi
+fi
 factory_cab_ir=/usr/lib/lv2/ToobAmp.lv2/impulseFiles/CabIR/'Modern UK 001.wav'
 cab_ir_dir="$user_home/Carla/TooB Cab IR"
 if [ -f "$factory_cab_ir" ]; then
@@ -128,15 +230,21 @@ done
 sudo install -m 0644 "$repo_dir/packaging/tools/aif-pedalboard-fx" "$lib_dir/fx.py"
 sudo install -m 0644 "$repo_dir/packaging/carla/default-jack2.carxp" "$share_dir/default-jack2.carxp"
 sudo install -m 0644 "$repo_dir/packaging/defaults/presets.json" "$share_dir/presets.json"
-install -m 0644 "$repo_dir/packaging/carla/default-jack2.carxp" "$config_dir/default-jack2.carxp"
-install -m 0644 "$repo_dir/packaging/defaults/presets.json" "$config_dir/presets.json"
-install -m 0644 "$repo_dir/packaging/defaults/preload.json" "$config_dir/preload.json"
+if [ ! -e "$config_dir/default-jack2.carxp" ]; then
+    install -m 0644 "$repo_dir/packaging/carla/default-jack2.carxp" "$config_dir/default-jack2.carxp"
+fi
+if [ ! -e "$config_dir/presets.json" ]; then
+    install -m 0644 "$repo_dir/packaging/defaults/presets.json" "$config_dir/presets.json"
+fi
+if [ ! -e "$config_dir/preload.json" ]; then
+    install -m 0644 "$repo_dir/packaging/defaults/preload.json" "$config_dir/preload.json"
+fi
 
 cc -O2 -Wall -Wextra "$repo_dir/src/aif_pedalboard/loop-dsp.c" -ljack -lm -o "$install_tmp/loop-dsp"
 sudo install -m 0755 "$install_tmp/loop-dsp" "$lib_dir/loop-dsp"
 
 python3 "$repo_dir/packaging/tools/aif-pedalboard-configure-audio-interface" \
-    --output "$config_dir/audio-interface.env" --force
+    --output "$config_dir/audio-interface.env" --asset-dir "$asset_root" --force
 python3 "$lib_dir/board.py" init
 
 for source in "$repo_dir"/packaging/systemd/user/*.service; do
@@ -169,10 +277,14 @@ systemctl --user enable aif-pedalboard.service aif-pedalboard-web.service aif-pe
 sudo systemctl enable "aif-pedalboard-display@$(id -un).service"
 touch "$config_dir/display-settings.reload"
 sudo systemctl enable --now "aif-pedalboard-display-settings@$(id -un).path"
-if systemctl is-enabled --quiet pipedald.service || systemctl is-active --quiet pipedald.service; then
-    sudo systemctl disable --now pipedald.service
-fi
-
 echo "コード・設定・unit を配置しました。設定は $config_dir/audio-interface.env にあります。"
+if [ -n "$data_root" ]; then
+    echo "AIFPB の設定と共有 NAM / IR は永続領域に配置しました: $data_root"
+else
+    echo "AIFPB の設定と共有 NAM / IR は root ファイルシステムに配置しました。OverlayFS 有効時は変更が再起動後に残りません。"
+fi
+if [ "$pipedal_group_added" -eq 1 ]; then
+    echo "PiPedal の共有アセット権限を反映するため、再起動後に両アプリから読み書きしてください。"
+fi
 echo "リアルタイム優先度とメモリロックの systemd 制限を設定しました。user manager への適用には再起動が必要です。"
 echo "競合する音声サービス pipedald は停止・無効化しました。AIFPB サービスは次回ログインまたは起動時に開始します。"
