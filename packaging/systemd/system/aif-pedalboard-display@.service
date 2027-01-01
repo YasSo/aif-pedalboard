@@ -2,7 +2,6 @@
 Description=AIF Pedalboard status display for %i
 Wants=user@%U.service
 After=user@%U.service systemd-user-sessions.service
-Conflicts=getty@tty2.service
 After=getty@tty2.service
 
 [Service]
@@ -21,8 +20,11 @@ StandardError=journal
 TTYReset=yes
 TTYVHangup=yes
 TTYVTDisallocate=yes
-ExecStartPre=+/usr/bin/chvt 2
+ExecCondition=/usr/bin/python3 -I /usr/local/lib/aif-pedalboard/display.py condition %h
+ExecStartPre=+/usr/bin/python3 -I /usr/local/lib/aif-pedalboard/display.py prepare %h %i
 ExecStart=/usr/bin/python3 -I /usr/local/lib/aif-pedalboard/display.py
+ExecStopPost=+/usr/bin/python3 -I /usr/local/lib/aif-pedalboard/display.py restore %i
+ExecStopPost=+/usr/bin/systemctl start getty@tty2.service
 Restart=on-failure
 RestartSec=2
 

@@ -8,7 +8,7 @@ The currently confirmed setup is:
 
 ## Project status
 
-This repository is under active development. It includes an integrated installer for Raspberry Pi OS Trixie on ARM64, configurable ALSA device selection, service templates, and setup guides. Channel mapping, dynamic loop configuration, and adaptive TUI layouts remain in development.
+This repository is under active development. It includes an integrated installer for Raspberry Pi OS Trixie on ARM64, configurable AIF channel assignments, MIDI Program Change channel filtering, TUI enablement and terminal-size settings, service templates, and setup guides. Dynamic loop configuration and adaptive TUI layouts remain in development.
 
 ## Installation
 

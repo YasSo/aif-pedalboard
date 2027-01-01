@@ -1,7 +1,17 @@
 #!/usr/bin/env python3
-import curses, json, os, time, subprocess, datetime
+import curses, json, os, time, subprocess, datetime, sys
 from pathlib import Path
 STATE=f"/run/user/{os.getuid()}/aif-pedalboard-board.json"
+def display_settings(home=None):
+    path=Path(home or Path.home())/'.config/aif-pedalboard/display-settings.json'
+    try:value=json.loads(path.read_text(encoding='utf-8'))
+    except (OSError,ValueError):return {'enabled':True,'rows':0,'cols':0}
+    if (not isinstance(value,dict) or type(value.get('enabled')) is not bool or
+        type(value.get('rows')) is not int or type(value.get('cols')) is not int or
+        (value['rows']==0)!=(value['cols']==0) or (value['rows'] and not 10<=value['rows']<=100) or
+        (value['cols'] and not 40<=value['cols']<=256)):
+        return {'enabled':True,'rows':0,'cols':0}
+    return value
 SEG={'0':set('abcdef'),'1':set('bc'),'2':set('abdeg'),'3':set('abcdg'),
      '4':set('bcfg'),'5':set('acdfg'),'6':set('acdefg'),'7':set('abc'),
      '8':set('abcdefg'),'9':set('abcdfg'),'-':set('g')}
@@ -233,4 +243,24 @@ def main(s):
         refresh()
         if s.getch() in (ord('q'),ord('Q')): break
         time.sleep(.5)
-curses.wrapper(main)
+def prepare(home, username):
+    settings=display_settings(home)
+    subprocess.run(['/usr/bin/systemctl','stop','getty@tty2.service'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
+    current=subprocess.check_output(['/usr/bin/stty','-F','/dev/tty2','size'],text=True).split()
+    Path('/run/aif-pedalboard-display-'+username+'.size').write_text(' '.join(current),encoding='ascii')
+    if settings['rows'] and settings['cols']:
+        subprocess.run(['/usr/bin/stty','-F','/dev/tty2','rows',str(settings['rows']),'cols',str(settings['cols'])],check=True)
+    subprocess.run(['/usr/bin/chvt','2'],check=True)
+def restore(username):
+    path=Path('/run/aif-pedalboard-display-'+username+'.size')
+    try:rows,cols=path.read_text(encoding='ascii').split()
+    except (OSError,ValueError):return
+    subprocess.run(['/usr/bin/stty','-F','/dev/tty2','rows',rows,'cols',cols],check=False)
+    path.unlink(missing_ok=True)
+if __name__=='__main__':
+    mode=sys.argv[1] if len(sys.argv)>1 else 'display'
+    home=sys.argv[2] if len(sys.argv)>2 else None
+    if mode=='condition':sys.exit(0 if display_settings(home)['enabled'] else 1)
+    if mode=='prepare':prepare(home,sys.argv[3])
+    elif mode=='restore':restore(sys.argv[2])
+    else:curses.wrapper(main)

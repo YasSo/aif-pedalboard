@@ -46,7 +46,7 @@ Hardware and display options should be global settings, separate from per-preset
 - Configurable input and output counts and modes such as mono, stereo, and effect/bypass.
 - Configurable SEND/RETURN channel pairs and loop counts.
 - Configurable effect and loop counts, with validation against the available AIF channels and Carla ports.
-- TUI enablement and display layout selection.
+- Adaptive TUI layout selection for terminal sizes beyond the existing rows/columns override.
 
 The system should re-detect devices at startup and report a missing or changed device. It should not silently switch to an arbitrary interface when several are attached. A settings page can offer a confirmed replacement and show which routes will be available. Hot-plug recovery can be added after the initial device-selection flow is reliable.
 
@@ -54,6 +54,6 @@ The signal-chain editor should distinguish **Add pedal** from **Add splitter**. 
 
 ## TUI layout direction
 
-The current TUI assumes the 100 by 30 character layout used by an 800×480 display. Future layouts should be selected by available terminal rows and columns, not only by monitor pixel resolution. A compact layout for terminals below 100×30 should show the active preset, input/output mode, and a short effects chain. When the configured number of effects or loops exceeds the available width, the UI should wrap, paginate, or scroll instead of drawing outside its frame. The display service should also be independently configurable so headless systems can disable it.
+The current TUI uses a 100 by 30 character layout for an 800×480 display. **TUI Display Settings** can disable the display service or override its terminal rows and columns; custom dimensions are applied when the service starts. Adaptive layouts for different terminal sizes remain future work. A compact layout for terminals below 100×30 should show the active preset, input/output mode, and a short effects chain. When the configured number of effects or loops exceeds the available width, the UI should wrap, paginate, or scroll instead of drawing outside its frame.
 
 Support for more than two mono Loops, hot-plug behavior, and responsive TUI layouts remain design goals. The Web UI now assigns supported functions to detected physical channels, while the number and type of supported processing blocks remain fixed.

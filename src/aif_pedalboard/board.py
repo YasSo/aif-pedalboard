@@ -13,6 +13,7 @@ preset_dir=config_dir/'presets'
 builtin_presets=Path('/usr/local/share/aif-pedalboard/presets.json')
 channel_map_file=config_dir/'channel-mapping.json'
 midi_settings_file=config_dir/'midi-settings.json'
+display_settings_file=config_dir/'display-settings.json'
 baseproject=Path(os.environ.get('AIFPB_CARLA_PROJECT',str(config_dir/'default-jack2.carxp'))).expanduser()
 pedal_presets_file=cfg.with_name('pedal-presets.json')
 runtime=Path('/run/user')/str(os.getuid())
@@ -270,6 +271,23 @@ def save_midi_settings(value):
     changed=result!=load_midi_settings()
     save(midi_settings_file,result)
     return dict(settings=result,restart=changed,message='MIDI channels saved; MIDI service restart requested' if changed else 'MIDI channel settings are unchanged')
+def load_display_settings():
+    try:value=read(display_settings_file)
+    except FileNotFoundError:return {'enabled':True,'rows':0,'cols':0}
+    if (not isinstance(value,dict) or set(value)!={'enabled','rows','cols'} or type(value['enabled']) is not bool or
+        type(value['rows']) is not int or type(value['cols']) is not int or
+        (value['rows']==0)!=(value['cols']==0) or (value['rows'] and not 10<=value['rows']<=100) or
+        (value['cols'] and not 40<=value['cols']<=256)):
+        raise ValueError('TUI display settings are invalid')
+    return value
+def save_display_settings(value):
+    if not isinstance(value,dict) or set(value)!={'enabled','rows','cols'} or type(value['enabled']) is not bool or type(value['rows']) is not int or type(value['cols']) is not int:
+        raise ValueError('Invalid TUI display settings')
+    if (value['rows']==0)!=(value['cols']==0) or (value['rows'] and not 10<=value['rows']<=100) or (value['cols'] and not 40<=value['cols']<=256):
+        raise ValueError('Use Auto for both dimensions, or rows 10–100 and columns 40–256')
+    changed=value!=load_display_settings()
+    save(display_settings_file,value)
+    return dict(settings=value,restart=changed,message='TUI settings saved. Restart the display service to apply them.' if changed else 'TUI display settings are unchanged')
 def boot():
     live.unlink(missing_ok=True)
     (runtime/'aif-pedalboard-active.json').unlink(missing_ok=True)
@@ -1192,6 +1210,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=='/midi-settings':
             try:return self.reply(load_midi_settings())
             except Exception as e:return self.reply(dict(error=str(e)),409)
+        if self.path=='/display-settings':
+            try:return self.reply(load_display_settings())
+            except Exception as e:return self.reply(dict(error=str(e)),409)
         if self.path=='/fx-available':
             try:return self.reply(dict(plugins=fx_available()))
             except Exception as e:return self.reply(dict(error=str(e)),409)
@@ -1217,7 +1238,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(.09)
         except OSError:pass
     def do_POST(self):
-        if not self.valid() or self.path not in ('/apply','/preview-loop','/preview-pedal','/preview-board','/pedal-presets','/fx-add','/channel-map','/midi-settings') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
+        if not self.valid() or self.path not in ('/apply','/preview-loop','/preview-pedal','/preview-board','/pedal-presets','/fx-add','/channel-map','/midi-settings','/display-settings') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
         try:
             self.connection.settimeout(6)
             size=int(self.headers.get('Content-Length','0'))
@@ -1240,6 +1261,8 @@ class Handler(BaseHTTPRequestHandler):
                 if result['restart']:
                     sp.Popen(['/usr/bin/systemctl','--user','restart','aif-pedalboard-midi.service'],stdout=sp.DEVNULL,stderr=sp.DEVNULL,start_new_session=True)
                 return
+            elif self.path=='/display-settings':
+                return self.reply(save_display_settings(req.get('settings')))
             else:action(req)
             self.reply(state())
         except Exception as e:self.reply(dict(error=str(e)),409)
@@ -1281,6 +1304,7 @@ body{background:#101216;max-width:1460px;padding:0 clamp(10px,2vw,32px) 16px;col
 .menudlg{width:min(360px,92vw)}.menudlg>button{width:100%;text-align:left}.menu-option{margin-top:10px;padding:8px 4px}.menu-option input{min-height:22px;width:22px;accent-color:var(--green)}
 .channel-map-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.channel-map-grid h3{margin:8px 0}.channel-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #354452}.channel-row select{min-width:100px}
 .midi-channel-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.midi-channel-grid label{justify-content:flex-start;padding:8px;background:#202830;border-radius:8px}.midi-channel-grid input{accent-color:var(--green)}
+.display-size-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}.display-size-row input{width:100px}
 aside{border-left:1px solid #32363c;padding:60px 0 16px 18px;height:auto;min-height:0;margin-top:-60px;display:flex;flex-direction:column;position:sticky;top:0;align-self:stretch}
 aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 #bank{display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;margin:0;gap:6px;padding:2px}
@@ -1383,7 +1407,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <div class="bar"><button id="register-fx" class="go">Add FX to Carla</button></div>
 <small>Only already-installed LV2 plugins with supported mono/stereo ports are listed. Adding an FX restarts Carla briefly.</small><div id="addmsg" role="status"></div></dialog>
 <dialog id="menudlg" class="menudlg"><header><span>MENU</span><button id="menu-close">Close</button></header>
-<button id="menu-assets">Manage Assets and FX</button><button id="menu-channel-map">AIF Channel Assignments</button><button id="menu-midi">MIDI Settings</button>
+<button id="menu-assets">Manage Assets and FX</button><button id="menu-channel-map">AIF Channel Assignments</button><button id="menu-midi">MIDI Settings</button><button id="menu-display">TUI Display Settings</button>
 <label class="menu-option"><input id="show-ten-steps" type="checkbox"> Show ±10 preset buttons</label></dialog>
 <dialog id="channeldlg"><header><span>AIF CHANNEL ASSIGNMENTS</span><button id="channels-close">Close</button></header>
 <p id="channel-summary">Detecting the connected AIF…</p>
@@ -1394,6 +1418,12 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <p>Accept MIDI Program Change messages on these channels.</p><div class="bar"><button id="midi-all">Select all</button><button id="midi-none">Clear all</button></div>
 <div id="midi-channels" class="midi-channel-grid"></div><div id="midi-msg" role="status"></div>
 <div class="bar"><button id="save-midi-settings" class="go">Save MIDI settings</button></div></dialog>
+<dialog id="displaydlg"><header><span>TUI DISPLAY SETTINGS</span><button id="display-close">Close</button></header>
+<label><input id="display-enabled" type="checkbox"> Enable on-device TUI</label>
+<label class="display-size-row">Terminal size<select id="display-size-mode"><option value="auto">Auto</option><option value="custom">Set rows and columns</option></select></label>
+<div class="display-size-row"><label>Rows<input id="display-rows" type="number" min="10" max="100" value="30"></label><label>Columns<input id="display-cols" type="number" min="40" max="256" value="100"></label></div>
+<small>Auto uses the terminal size reported by the console. Custom size is applied when the TUI service starts. Saving settings does not restart the system display service.</small>
+<div class="bar"><button id="save-display-settings" class="go">Save display settings</button></div><div id="display-msg" role="status"></div></dialog>
 <dialog id="pedal"><header><span id="pedaltitle"></span><button class="go" onclick="document.getElementById('pedal').close()">Done</button></header><small id="pedalhelp"></small><div id="controls"></div></dialog>
 <script>
 const $=id=>document.getElementById(id), names={wah:'FX1',loop1:'Loop1 CH3',loop2:'Loop2 CH4',nam:'NAM',cab:'FX2',reverb:'FX3'},colors={wah:'#e2baff',loop1:'#ffbd7e',loop2:'#ffbd7e',nam:'#79e5c2',cab:'#98c6ff',reverb:'#a7b4ff'};
@@ -1841,6 +1871,7 @@ $('menu-open').onclick=()=> $('menudlg').showModal();$('menu-close').onclick=()=
 $('menu-assets').onclick=()=>{$('menudlg').close();$('adddlg').showModal();loadFxChoices()};
 $('menu-channel-map').onclick=()=>{$('menudlg').close();openChannelMap()};
 $('menu-midi').onclick=()=>{$('menudlg').close();openMidiSettings()};
+$('menu-display').onclick=()=>{$('menudlg').close();openDisplaySettings()};
 $('show-ten-steps').onchange=e=>showTenSteps(e.target.checked);
 $('channels-close').onclick=()=>$('channeldlg').close();$('save-channel-map').onclick=saveChannelMap;
 function renderMidiChannels(channels){
@@ -1867,6 +1898,31 @@ async function saveMidiSettings(){
 $('midi-all').onclick=()=>document.querySelectorAll('#midi-channels input').forEach(x=>x.checked=true);
 $('midi-none').onclick=()=>document.querySelectorAll('#midi-channels input').forEach(x=>x.checked=false);
 $('midi-close').onclick=()=>$('mididlg').close();$('save-midi-settings').onclick=saveMidiSettings;
+function syncDisplaySize(){
+ const automatic=$('display-size-mode').value==='auto';$('display-rows').disabled=$('display-cols').disabled=automatic;
+}
+async function openDisplaySettings(){
+ $('displaydlg').showModal();$('display-msg').textContent='Loading display settings…';$('save-display-settings').disabled=true;
+ try{
+  const r=await fetch('/display-settings'),d=await r.json();if(!r.ok)throw Error(d.error||'Could not load display settings');
+  $('display-enabled').checked=d.enabled;$('display-size-mode').value=d.rows&&d.cols?'custom':'auto';
+  $('display-rows').value=d.rows||30;$('display-cols').value=d.cols||100;syncDisplaySize();
+  $('display-msg').textContent='';$('save-display-settings').disabled=false;
+ }catch(e){$('display-msg').textContent=e.message}
+}
+async function saveDisplaySettings(){
+ const automatic=$('display-size-mode').value==='auto';
+ const settings={enabled:$('display-enabled').checked,rows:automatic?0:Number($('display-rows').value),cols:automatic?0:Number($('display-cols').value)};
+ const button=$('save-display-settings');button.disabled=true;$('display-msg').textContent='Saving display settings…';
+ try{
+  const r=await fetch('/display-settings',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify({settings})});
+  const d=await r.json();if(!r.ok)throw Error(d.error||'Could not save display settings');
+  $('display-msg').textContent=d.message+(d.restart?' Apply with: sudo systemctl restart aif-pedalboard-display@$(id -un).service':'');
+ }catch(e){$('display-msg').textContent=e.message}
+ finally{button.disabled=false}
+}
+$('display-size-mode').onchange=syncDisplaySize;
+$('display-close').onclick=()=>$('displaydlg').close();$('save-display-settings').onclick=saveDisplaySettings;
 function switcher(key,value){post({op:'switch',n:data.live.n,stamp:data.live.stamp,key,value})}
 async function refresh(){
  const t=++tick;
