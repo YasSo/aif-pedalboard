@@ -22,7 +22,9 @@ AIF Pedalboard の Web UI では、プリセットの切替、エフェクトの
 
 ボード上のエフェクトカードを押すと、そのエフェクトのON/OFFを切り替えます。歯車ボタンを押すと設定を開きます。エフェクトが利用可能なら、設定変更は現在のプリセットで試聴できます。`Bypass for comparison` は比較用の一時バイパスです。
 
-設定画面の `Model` と `Cab IR` では、使用するNAMモデルとキャビネットIRを選びます。NAMフォルダの一覧でモデル一覧を絞り込めます。NAMファイルは `/var/lib/aif-pedalboard/assets/NeuralAmpModels/`、追加のCab IRは `/var/lib/aif-pedalboard/assets/CabIR/`、Reverb IRは `/var/lib/aif-pedalboard/assets/ReverbImpulseFiles/` に置いてから選択してください。Web UI からファイルをアップロードする機能はありません。既定の `Modern UK 001.wav` はToobAmp付属IRをインストーラが参照可能にします。
+設定画面の `Model` と `Cab IR` では、使用するNAMモデルとキャビネットIRを選びます。NAMフォルダの一覧でモデル一覧を絞り込めます。`Add assets / FX` を開くと、ブラウザから `.nam` ファイルまたは WAV 形式の Cab IR をアップロードできます。ファイルは `AIFPB_ASSET_DIR` の `NeuralAmpModels/` または `CabIR/` に保存し、同名ファイルは上書きしません。Reverb IR は引き続き `ReverbImpulseFiles/` へ手動でコピーしてください。既定の `Modern UK 001.wav` はToobAmp付属IRをインストーラが参照可能にします。
+
+`Add assets / FX` には、Pi に導入済みの互換 LV2 エフェクトも表示されます。エフェクトを選んで `Add FX to Carla` を押すと Carla プロジェクトへ登録し、Carla を短時間再起動します。その後、プリセット編集画面の FX スロットで選択できます。この操作は導入済みプラグインを登録するもので、プラグイン本体のダウンロードやインストールは行いません。OverlayFS 有効中にアップロードしたファイルを再起動後も使うには、永続ストレージを保存先に設定してください。
 
 ループカードの歯車では、CH3/CH4の動作を設定できます。
 

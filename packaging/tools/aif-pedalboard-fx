@@ -70,13 +70,19 @@ root=tree.getroot()
 plugins=root.findall('Plugin')
 known={x.findtext('Info/Name') for x in plugins}
 pool=sorted(lv_ranges())
+if cmd=='list-json':
+    import json
+    print(json.dumps([dict(name=name,uri=url,inputs=a,outputs=b,loaded=name in known) for name,url,a,b,_ in pool]))
+    sys.exit()
 if cmd=='list':
     for name,url,a,b,_ in pool:print('+' if name in known else ' ',f'{a}→{b}',name)
     sys.exit()
 if cmd!='add' or not args:sys.exit('aif-pedalboard-fx list | add "TooB Freeverb" ... | undo')
 added=[]
 for key in args:
-    hits=[x for x in pool if key in x[:2]]
+    hits=[x for x in pool if x[0]==key]
+    if not hits:hits=[x for x in pool if x[1]==key]
+    if not hits:hits=[x for x in pool if key in x[:2]]
     if len(hits)!=1:sys.exit('候補を特定できません '+key)
     name,url,a,b,params=hits[0]
     if name in known:continue

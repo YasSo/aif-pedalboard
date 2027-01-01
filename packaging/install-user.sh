@@ -111,6 +111,9 @@ done
 
 sudo install -d -m 0755 "$lib_dir" "$share_dir"
 mkdir -p "$config_dir" "$unit_dir"
+asset_root=/var/lib/aif-pedalboard/assets
+sudo install -d -m 0755 -o "$(id -un)" -g "$(id -gn)" \
+    "$asset_root/NeuralAmpModels" "$asset_root/CabIR" "$asset_root/ReverbImpulseFiles"
 factory_cab_ir=/usr/lib/lv2/ToobAmp.lv2/impulseFiles/CabIR/'Modern UK 001.wav'
 cab_ir_dir="$user_home/Carla/TooB Cab IR"
 if [ -f "$factory_cab_ir" ]; then
@@ -122,6 +125,7 @@ fi
 for name in board.py start.py display.py; do
     sudo install -m 0644 "$repo_dir/src/aif_pedalboard/$name" "$lib_dir/$name"
 done
+sudo install -m 0644 "$repo_dir/packaging/tools/aif-pedalboard-fx" "$lib_dir/fx.py"
 sudo install -m 0644 "$repo_dir/packaging/carla/default-jack2.carxp" "$share_dir/default-jack2.carxp"
 sudo install -m 0644 "$repo_dir/packaging/defaults/presets.json" "$share_dir/presets.json"
 install -m 0644 "$repo_dir/packaging/carla/default-jack2.carxp" "$config_dir/default-jack2.carxp"

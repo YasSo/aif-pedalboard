@@ -1,6 +1,7 @@
 import select
 import re
 import os,sys,time,json,fcntl,subprocess as sp,socket,tempfile
+from urllib.parse import unquote,urlsplit
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from threading import Lock
@@ -993,6 +994,58 @@ def state():
         if pool and match(pool,selected(v)):loaded.append(int(k))
         else:load_reasons[k]=preload_reason(pool,selected(v))
     return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=load_bank(),live=read(live) if live.exists() else None,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {})
+def fx_available():
+    helper=entry.with_name('fx.py')
+    result=sp.run(['/usr/bin/python3','-I',str(helper),'list-json'],capture_output=True,text=True,timeout=60,check=True)
+    plugins=json.loads(result.stdout)
+    if not isinstance(plugins,list):raise ValueError('Invalid LV2 plugin list')
+    return plugins
+def add_fx(name):
+    if not isinstance(name,str) or not name or len(name)>100:raise ValueError('Choose an FX plugin')
+    match=next((p for p in fx_available() if p.get('name')==name),None)
+    if not match:raise ValueError('The selected FX plugin is not installed or is not compatible')
+    if match.get('loaded'):raise ValueError('This FX plugin is already available')
+    result=sp.run(['/usr/bin/python3','-I',str(entry.with_name('fx.py')),'add',name],capture_output=True,text=True,timeout=180)
+    if result.returncode:raise RuntimeError((result.stderr or result.stdout or 'Could not add the FX plugin').strip()[-1000:])
+    return dict(name=name,inputs=match['inputs'],outputs=match['outputs'],message=result.stdout.strip())
+def upload_asset(handler):
+    parts=urlsplit(handler.path).path.split('/',3)
+    if len(parts)!=4 or parts[1]!='upload':raise ValueError('Invalid upload path')
+    kind=parts[2];name=unquote(parts[3])
+    suffix={'model':'.nam','cab':'.wav'}.get(kind)
+    if not suffix:raise ValueError('Choose NAM or Cab IR')
+    if not name or name in ('.','..') or '/' in name or '\\' in name or len(name)>180 or Path(name).suffix.lower()!=suffix:
+        raise ValueError('Use a simple filename ending in '+suffix)
+    size=int(handler.headers.get('Content-Length','0'))
+    if not 1<=size<=1024*1024*1024:raise ValueError('Upload must be between 1 byte and 1 GiB')
+    target_dir=asset_dirs[kind]
+    target_dir.mkdir(parents=True,exist_ok=True)
+    target=target_dir/name
+    fd,temp_name=tempfile.mkstemp(prefix='.aifpb-upload-',suffix='.tmp',dir=target_dir)
+    head=bytearray();remaining=size
+    try:
+        with os.fdopen(fd,'wb') as out:
+            while remaining:
+                chunk=handler.rfile.read(min(1024*1024,remaining))
+                if not chunk:raise ValueError('Upload ended before the complete file arrived')
+                if len(head)<16:head.extend(chunk[:16-len(head)])
+                out.write(chunk);remaining-=len(chunk)
+            out.flush();os.fsync(out.fileno())
+        if kind=='model' and not bytes(head).lstrip().startswith(b'{'):
+            raise ValueError('NAM files must be JSON text')
+        if kind=='cab' and not (bytes(head[:4]) in (b'RIFF',b'RF64') and bytes(head[8:12])==b'WAVE'):
+            raise ValueError('Cab IR files must be WAV audio')
+        os.chmod(temp_name,0o644)
+        os.link(temp_name,target)
+        os.unlink(temp_name)
+        dfd=os.open(target_dir,os.O_RDONLY)
+        try:os.fsync(dfd)
+        finally:os.close(dfd)
+    except BaseException:
+        try:os.unlink(temp_name)
+        except FileNotFoundError:pass
+        raise
+    return dict(name=name,path=str(target),kind=kind)
 class Handler(BaseHTTPRequestHandler):
     def log_request(self,*a):pass
     def reply(self,obj,code=200):
@@ -1023,6 +1076,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.valid():return self.send_error(403)
         if self.path=='/':return self.reply(None)
+        if self.path=='/fx-available':
+            try:return self.reply(dict(plugins=fx_available()))
+            except Exception as e:return self.reply(dict(error=str(e)),409)
         if self.path=='/files':
             referenced=(p.get(k,'') for p in load_bank().values() for k in tags)
             return self.reply(dict(files(referenced),controls=describe(ET.parse(baseproject).getroot())))
@@ -1045,7 +1101,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(.09)
         except OSError:pass
     def do_POST(self):
-        if not self.valid() or self.path not in ('/apply','/preview-loop','/preview-pedal','/preview-board','/pedal-presets') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
+        if not self.valid() or self.path not in ('/apply','/preview-loop','/preview-pedal','/preview-board','/pedal-presets','/fx-add') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
         try:
             self.connection.settimeout(6)
             size=int(self.headers.get('Content-Length','0'))
@@ -1055,8 +1111,16 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/preview-pedal':preview_pedal(req)
             elif self.path=='/preview-board':preview_board(req)
             elif self.path=='/pedal-presets':return self.reply(dict(pedalPresets=store_pedal_preset(req)))
+            elif self.path=='/fx-add':return self.reply(dict(added=add_fx(req.get('name'))))
             else:action(req)
             self.reply(state())
+        except Exception as e:self.reply(dict(error=str(e)),409)
+    def do_PUT(self):
+        if not self.valid() or not urlsplit(self.path).path.startswith('/upload/') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
+        try:
+            self.connection.settimeout(120)
+            result=upload_asset(self)
+            self.reply(result,201)
         except Exception as e:self.reply(dict(error=str(e)),409)
 page=r'''
 <!doctype html><html lang=en><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>AIF Pedalboard</title>
@@ -1157,7 +1221,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <header class="mast"><strong><i>≋</i> AIF Pedalboard <small>Pedalboard</small></strong><span id="conn">CONNECTING</span></header>
 <div id="hint" role="status"></div>
 <main id="play">
-<article><div class="bar top"><h1 id="title">—</h1><button id="edit" aria-label="Edit or duplicate" title="Edit or duplicate">⚙︎</button><button id="openbank">☰ Presets</button></div>
+<article><div class="bar top"><h1 id="title">—</h1><button id="edit" aria-label="Edit or duplicate" title="Edit or duplicate">⚙︎</button><button id="addstuff">＋ Add assets / FX</button><button id="openbank">☰ Presets</button></div>
 <div class="stage"><div class="bar" id="channels"></div><div id="rack"></div><div class="foot"><b>OUT 1 / 2</b><small><span class="mono">MONO</span><span class="stereo">STEREO</span><em>● BYPASS</em><u>⊥ MUTE</u></small></div></div>
 <small>Loop mix and phase changes can be auditioned in the editor. Save and apply stores them in the preset.</small></article>
 <aside><header>PRESETS <span id="count"></span><button id="closebank">Close</button></header><button id="manage">Preload presets</button><div id="bank"></div></aside></main>
@@ -1178,6 +1242,13 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <div id="poolrows"></div><div id="poolmsg" role="status"></div>
 <div class="bar"><button id="poolstore">Save only</button><button class="go" id="poolreload">Save and reload</button></div>
 <small>Save only takes effect the next time Carla starts or reloads. Audio will stop briefly during reload.</small></dialog>
+<dialog id="adddlg"><header><span>Add assets and FX</span><button id="addclose">Close</button></header>
+<p>Upload a NAM model or Cab IR, or register an installed compatible LV2 effect in Carla.</p>
+<div class="bar"><input hidden id="namupload" type="file" accept=".nam,application/json"><button id="choose-nam">Upload NAM (.nam)</button><input hidden id="irupload" type="file" accept=".wav,audio/wav"><button id="choose-ir">Upload Cab IR (.wav)</button></div>
+<small>Uploads are stored in AIFPB_ASSET_DIR. With OverlayFS enabled, use a persistent asset directory if the files must survive reboot. Existing files are never overwritten.</small>
+<hr><label>Installed FX<select id="fxavailable" style="min-width:min(420px,70vw)"></select></label>
+<div class="bar"><button id="register-fx" class="go">Add FX to Carla</button></div>
+<small>Only already-installed LV2 plugins with supported mono/stereo ports are listed. Adding an FX restarts Carla briefly.</small><div id="addmsg" role="status"></div></dialog>
 <dialog id="pedal"><header><span id="pedaltitle"></span><button class="go" onclick="document.getElementById('pedal').close()">Done</button></header><small id="pedalhelp"></small><div id="controls"></div></dialog>
 <script>
 const $=id=>document.getElementById(id), names={wah:'FX1',loop1:'Loop1 CH3',loop2:'Loop2 CH4',nam:'NAM',cab:'FX2',reverb:'FX3'},colors={wah:'#e2baff',loop1:'#ffbd7e',loop2:'#ffbd7e',nam:'#79e5c2',cab:'#98c6ff',reverb:'#a7b4ff'};
@@ -1594,6 +1665,39 @@ async function post(x){
  finally{busy=false;refresh()}
 }
 $('edit').onclick=beginEdit;
+async function loadFxChoices(){
+ const select=$('fxavailable');select.replaceChildren();$('register-fx').disabled=true;$('addmsg').textContent='Loading installed LV2 plugins…';
+ try{
+  const r=await fetch('/fx-available'),d=await r.json();if(!r.ok)throw Error(d.error||'Could not load FX list');
+  const choices=(d.plugins||[]).filter(p=>!p.loaded);
+  if(!choices.length){select.add(new Option('No additional compatible FX plugins found',''));$('addmsg').textContent='Install an LV2 plugin on the Pi first.';return}
+  for(const p of choices)select.add(new Option(`${p.name} (${p.inputs}→${p.outputs})`,p.name));
+  $('register-fx').disabled=false;$('addmsg').textContent='';
+ }catch(e){$('addmsg').textContent=e.message}
+}
+async function uploadAsset(kind,file){
+ if(!file)return;
+ if(file.size>1024*1024*1024){$('addmsg').textContent='The file exceeds the 1 GiB upload limit.';return}
+ $('addmsg').textContent='Uploading '+file.name+'…';
+ try{
+  const r=await fetch('/upload/'+kind+'/'+encodeURIComponent(file.name),{method:'PUT',headers:{'X-AIFPB':'1'},body:file});
+  const d=await r.json();if(!r.ok)throw Error(d.error||'Upload failed');
+  $('addmsg').textContent='Uploaded '+d.name+'. Open the preset editor to select it.';
+ }catch(e){$('addmsg').textContent=e.message}
+}
+$('addstuff').onclick=()=>{$('adddlg').showModal();loadFxChoices()};$('addclose').onclick=()=>$('adddlg').close();
+$('choose-nam').onclick=()=>$('namupload').click();$('choose-ir').onclick=()=>$('irupload').click();
+$('namupload').onchange=e=>{uploadAsset('model',e.target.files[0]);e.target.value=''};
+$('irupload').onchange=e=>{uploadAsset('cab',e.target.files[0]);e.target.value=''};
+$('register-fx').onclick=async()=>{
+ const name=$('fxavailable').value;if(!name)return;
+ $('register-fx').disabled=true;$('addmsg').textContent='Adding FX and restarting Carla…';
+ try{
+  const r=await fetch('/fx-add',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify({name})});
+  const d=await r.json();if(!r.ok)throw Error(d.error||'Could not add FX');
+  $('addmsg').textContent='Added '+d.added.name+'. Carla has restarted.';await loadFxChoices();refresh();
+ }catch(e){$('addmsg').textContent=e.message;$('register-fx').disabled=false}
+};
 async function beginEdit(){
  try{assets=await (await fetch('/files')).json()}catch{alert('Could not load the file list');return}
  if(!data?.live)return;

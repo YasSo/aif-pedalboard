@@ -22,7 +22,9 @@ When both inputs are set to `EFFECT`, they feed the same effect chain.
 
 Press an effect card to toggle it on or off. Press its gear button to open its settings. When the effect is available, settings can be auditioned on the active preset. `Bypass for comparison` temporarily bypasses the effect for A/B comparison.
 
-Use `Model` and `Cab IR` to select the NAM model and cabinet impulse response. The NAM folder list filters the model choices. Copy NAM files to `/var/lib/aif-pedalboard/assets/NeuralAmpModels/`, additional Cab IR files to `/var/lib/aif-pedalboard/assets/CabIR/`, and reverb IR files to `/var/lib/aif-pedalboard/assets/ReverbImpulseFiles/` before selecting them. The Web UI does not upload files. The installer makes the ToobAmp factory `Modern UK 001.wav` IR available.
+Use `Model` and `Cab IR` to select the NAM model and cabinet impulse response. The NAM folder list filters the model choices. Open **Add assets / FX** to upload a `.nam` file or a WAV Cab IR from the browser. Files are stored in the configured `AIFPB_ASSET_DIR` under `NeuralAmpModels/` or `CabIR/`; existing filenames are not overwritten. You can still copy reverb IR files to `ReverbImpulseFiles/` manually. The installer makes the ToobAmp factory `Modern UK 001.wav` IR available.
+
+The **Add assets / FX** dialog also lists compatible LV2 effects already installed on the Pi. Choose one and select **Add FX to Carla** to register it in the Carla project. Carla restarts briefly, then the plugin appears in the preset editor's FX slots. This action registers an installed plugin; it does not download or install plugin packages. With OverlayFS enabled, store uploaded assets on persistent storage if they must survive reboot.
 
 The gear button on a loop card configures CH3 or CH4:
 
