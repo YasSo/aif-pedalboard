@@ -963,27 +963,21 @@ def switch_pool(p,pool,rows):
         if previous_value is None:volume_changes.append((plugin_id,value,value,False));continue
         start=float(previous_value)
         if not math.isclose(start,value,rel_tol=1e-7,abs_tol=1e-7):volume_changes.append((plugin_id,start,value,True))
-    continuous_changes=bool(wet_changes or any(ramp for _,_,_,_,ramp in param_changes) or any(ramp for _,_,_,ramp in volume_changes))
-    steps=20 if continuous_changes else (1 if param_changes or volume_changes else 0)
+    steps=1 if wet_changes or param_changes or volume_changes else 0
     try:
       with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as control:
         for key in types:
             for row in pool[key]:
                 if row['id'] in previous_ids and row['id'] not in active:osc(row['id'],0,sock=control)
         for i in active-previous_ids:osc(i,1,sock=control)
-        for step in range(1,steps+1):
-            ratio=step/steps
-            for i,start,value in wet_changes:
-                osc(int(i),start+(value-start)*ratio,'set_drywet','f',control)
-            for target_key,start,value,integer,ramp in param_changes:
-                if integer or not ramp:target=value
-                else:target=start+(value-start)*ratio
+        for _ in range(steps):
+            for i,_,value in wet_changes:
+                osc(int(i),value,'set_drywet','f',control)
+            for target_key,_,value,_,_ in param_changes:
                 plugin_id,parameter_id=map(int,target_key.split(':'))
-                osc_parameter(plugin_id,parameter_id,target,control)
-            for plugin_id,start,value,ramp in volume_changes:
-                target=start+(value-start)*ratio if ramp else value
-                osc(int(plugin_id),target,'set_volume','f',control)
-            if step<steps:time.sleep(.005)
+                osc_parameter(plugin_id,parameter_id,value,control)
+            for plugin_id,_,value,_ in volume_changes:
+                osc(int(plugin_id),value,'set_volume','f',control)
         set_loop_dsp(p)
         change(old,new)
         save(prev,marker)
