@@ -30,7 +30,7 @@ The AIFPB JACK service starts the Carla, MIDI, and Bluetooth services. Check the
 
 ## Pair a phone for Bluetooth audio
 
-Open the Web UI menu and choose **Bluetooth Audio**. Turn on **Allow iPhone pairing for 3 minutes**, then select AIFPB in the iPhone Bluetooth settings. The switch turns itself off after three minutes. Once paired, choose AIFPB from the iPhone audio output picker to play music through the pedalboard. The dialog shows paired phones and lets you disconnect or forget them.
+Open the Web UI menu and choose **Bluetooth Audio**. Turn on **Allow phone or tablet pairing for 3 minutes**, then select AIFPB in your phone or tablet's Bluetooth settings. The switch turns itself off after three minutes. Once paired, choose AIFPB from the device's audio output picker to play music through the pedalboard. The dialog shows paired devices and lets you disconnect or forget them.
 
 The Web UI manages pairing and the Bluetooth connection. Audio routing continues to use the AIFPB Bluetooth audio service. Check `systemctl --user status aif-pedalboard-bt.service` if the phone connects but its audio does not reach the AIFPB output.
 

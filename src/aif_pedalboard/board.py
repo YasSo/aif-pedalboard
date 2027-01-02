@@ -1709,9 +1709,9 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <div id="midi-routes"></div><div id="midi-route-msg" role="status"></div>
 <div class="bar"><button id="save-midi-routing" class="go">Save MIDI routing</button></div></dialog>
 <dialog id="bluetoothdlg"><header><span>BLUETOOTH AUDIO INPUT</span><button id="bluetooth-close">Close</button></header>
-<p>Turn on the switch, then select AIFPB in your iPhone's Bluetooth settings. AIFPB becomes discoverable and pairable for three minutes, then turns both off automatically. After pairing, choose AIFPB from the iPhone audio output picker. Audio is routed through the AIFPB audio service.</p>
+<p>Turn on the switch, then select AIFPB in your phone or tablet's Bluetooth settings. AIFPB becomes discoverable and pairable for three minutes, then turns both off automatically. After pairing, choose AIFPB from the device's audio output picker. Audio is routed through the AIFPB audio service.</p>
 <small id="bluetooth-state"></small>
-<label class="bluetooth-toggle"><input id="bluetooth-discoverable" type="checkbox"> Allow iPhone pairing for 3 minutes</label>
+<label class="bluetooth-toggle"><input id="bluetooth-discoverable" type="checkbox"> Allow phone or tablet pairing for 3 minutes</label>
 <div id="bluetooth-devices"></div><div id="bluetooth-msg" role="status"></div>
 <small>Bluetooth playback latency and dropouts depend on the phone, radio conditions, and audio configuration.</small></dialog>
 <dialog id="displaydlg"><header><span>TUI DISPLAY SETTINGS</span><button id="display-close">Close</button></header>
@@ -2275,11 +2275,12 @@ function renderBluetooth(d){
  $('bluetooth-discoverable').checked=!!d.discoverable&&!!d.pairable;
  $('bluetooth-state').textContent+=(d.powered?' Device name: ':' ')+(d.alias||'AIFPB')+'.';
  const devices=[...(d.devices||[])].filter(x=>x.paired||x.connected).sort((a,b)=>a.name.localeCompare(b.name));
- if(!devices.length){root.append(el('small','No paired phones. Turn on pairing, then select AIFPB in the iPhone Bluetooth settings.'));return}
+ if(!devices.length){root.append(el('small','No paired phones or tablets. Turn on pairing, then select AIFPB in the device Bluetooth settings.'));return}
  for(const device of devices){
   const row=document.createElement('div');row.className='bt-device';
   const info=document.createElement('div');info.className='bt-device-info';
-  const name=el('b',device.name||device.address),details=el('small',device.address+' · '+(device.connected?'Connected':'Disconnected')+(device.paired?' · Paired':''));
+  const audio=device.audio_connected?' · Audio ready':(device.connected&&device.audio_source?' · Connecting audio…':'');
+  const name=el('b',device.name||device.address),details=el('small',device.address+' · '+(device.connected?'Connected':'Disconnected')+(device.paired?' · Paired':'')+audio);
   info.append(name,details);row.append(info);
   const actions=document.createElement('div');actions.className='bt-device-actions';
   if(device.connected)actions.append(bluetoothButton('Disconnect',()=>bluetoothAction({op:'disconnect',address:device.address},'Disconnecting…')));

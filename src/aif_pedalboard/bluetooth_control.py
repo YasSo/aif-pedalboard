@@ -4,11 +4,13 @@ import re
 import sys
 import subprocess as sp
 import time
-from threading import Timer
+from threading import Lock, Timer
 
 
 ADDRESS = re.compile(r"^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}$")
 _pairing_timer = None
+_audio_connect_lock = Lock()
+_audio_connect_after = {}
 
 
 def _end_pairing_window():
@@ -51,7 +53,17 @@ def _properties(address):
         match = re.match(r"\s*([A-Za-z][A-Za-z ]+):\s*(.*?)\s*$", line)
         if match:
             values[match.group(1).strip().lower()] = match.group(2)
+    values["audio_source"] = bool(re.search(r"(?im)^\s*UUID:\s*Audio Source\b", output))
     return values
+
+
+def _audio_cards():
+    try:
+        output = _run(("list", "cards", "short"), timeout=4)
+    except RuntimeError:
+        return set()
+    return {match.group(1).upper() for line in output.splitlines()
+            if (match := re.search(r"\bbluez_card\.([0-9A-Fa-f_]{17})\b", line))}
 
 
 def _power_on():
@@ -89,7 +101,29 @@ def state():
             devices.append({"address": address.upper(), "name": name,
                             "paired": paired,
                             "trusted": properties.get("trusted") == "yes",
-                            "connected": connected})
+                            "connected": connected,
+                            "audio_source": properties.get("audio_source", False)})
+    audio_cards = _audio_cards()
+    if fields.get("discoverable") == "yes" and fields.get("pairable") == "yes":
+        now = time.monotonic()
+        with _audio_connect_lock:
+            for device in devices:
+                address = device["address"]
+                card = address.replace(":", "_").upper()
+                if not device["paired"] or not device["audio_source"] or card in audio_cards:
+                    continue
+                if now < _audio_connect_after.get(address, 0):
+                    continue
+                _audio_connect_after[address] = now + 10
+                try:
+                    _run(("connect", address, "a2dp-source"), timeout=12)
+                except RuntimeError:
+                    continue
+                audio_cards = _audio_cards()
+                if card in audio_cards:
+                    _audio_connect_after.pop(address, None)
+    for device in devices:
+        device["audio_connected"] = device["address"].replace(":", "_").upper() in audio_cards
     return {"powered": fields.get("powered") == "yes",
             "alias": fields.get("alias") or fields.get("name") or "AIFPB",
             "discovering": fields.get("discovering") == "yes",

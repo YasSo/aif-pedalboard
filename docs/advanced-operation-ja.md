@@ -30,7 +30,7 @@ AIFPBのJACKサービスがCarla、MIDI、Bluetooth用サービスを起動し�
 
 ## Bluetooth Audio用にスマートフォンをペアリングする
 
-Web UIのメニューから **Bluetooth Audio** を開き、**Allow iPhone pairing for 3 minutes** をオンにします。iPhoneのBluetooth設定でAIFPBを選んでペアリングしてください。スイッチは3分後に自動でオフになります。ペアリング後は、iPhoneの音声出力先からAIFPBを選ぶと、Pedalboard経由で音楽を再生できます。ダイアログにはペアリング済みのスマートフォンが表示され、切断や登録解除もできます。
+Web UIのメニューから **Bluetooth Audio** を開き、**Allow phone or tablet pairing for 3 minutes** をオンにします。スマートフォンまたはタブレットのBluetooth設定でAIFPBを選んでペアリングしてください。スイッチは3分後に自動でオフになります。ペアリング後は、端末の音声出力先からAIFPBを選ぶと、Pedalboard経由で音楽を再生できます。ダイアログにはペアリング済み端末が表示され、切断や登録解除もできます。
 
 Web UIはペアリングとBluetooth接続を管理します。音声のルーティングは既存のAIFPB Bluetooth Audioサービスが行います。スマートフォンが接続しても音がAIFPBの出力へ届かない場合は、`systemctl --user status aif-pedalboard-bt.service` を確認してください。
 
