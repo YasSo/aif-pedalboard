@@ -11,6 +11,16 @@ ADDRESS = re.compile(r"^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}$")
 _pairing_timer = None
 
 
+def _end_pairing_window():
+    global _pairing_timer
+    for setting in ("pairable", "discoverable"):
+        try:
+            _run((setting, "off"), timeout=5)
+        except RuntimeError:
+            pass
+    _pairing_timer = None
+
+
 def _run(args, timeout=8):
     command = ["bluetoothctl", *args]
     try:
@@ -73,10 +83,13 @@ def state():
             properties = _properties(address)
         except RuntimeError:
             properties = {}
-        devices.append({"address": address.upper(), "name": name,
-                        "paired": properties.get("paired") == "yes",
-                        "trusted": properties.get("trusted") == "yes",
-                        "connected": properties.get("connected") == "yes"})
+        paired = properties.get("paired") == "yes"
+        connected = properties.get("connected") == "yes"
+        if paired or connected:
+            devices.append({"address": address.upper(), "name": name,
+                            "paired": paired,
+                            "trusted": properties.get("trusted") == "yes",
+                            "connected": connected})
     return {"powered": fields.get("powered") == "yes",
             "alias": fields.get("alias") or fields.get("name") or "AIFPB",
             "discovering": fields.get("discovering") == "yes",
@@ -106,7 +119,7 @@ def manage(req):
             _run(("discoverable", "on"), timeout=5)
             if _pairing_timer:
                 _pairing_timer.cancel()
-            _pairing_timer = Timer(180, lambda: _run(("pairable", "off"), timeout=5))
+            _pairing_timer = Timer(180, _end_pairing_window)
             _pairing_timer.daemon = True
             _pairing_timer.start()
         else:
