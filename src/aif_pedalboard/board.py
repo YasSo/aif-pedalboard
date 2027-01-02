@@ -2021,7 +2021,12 @@ function channels(p,edit){
  row.append(b)}
  root.append(row)}
 }
-let assets,priority,prior;
+let assets,assetsPromise,priority,prior;
+function loadAssets(){
+ if(assets)return Promise.resolve(assets);
+ if(!assetsPromise)assetsPromise=fetch('/files').then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error||'Could not load the file list');assets=d;return d}).catch(e=>{assetsPromise=null;throw e});
+ return assetsPromise
+}
 const dlg=$('pooldlg');
 function drawPool(){
  const root=$('poolrows');root.replaceChildren();
@@ -2298,7 +2303,7 @@ async function uploadAsset(kind,file){
  try{
   const r=await fetch('/upload/'+kind+'/'+encodeURIComponent(file.name),{method:'PUT',headers:{'X-AIFPB':'1'},body:file});
   const d=await r.json();if(!r.ok)throw Error(d.error||'Upload failed');
-  $('addmsg').textContent='Uploaded '+d.name+'. Open the preset editor to select it.';
+  assets=null;assetsPromise=null;$('addmsg').textContent='Uploaded '+d.name+'. Open the preset editor to select it.';
  }catch(e){$('addmsg').textContent=e.message}
 }
 $('addclose').onclick=()=>$('adddlg').close();
@@ -2315,7 +2320,7 @@ $('register-fx').onclick=async()=>{
  }catch(e){$('addmsg').textContent=e.message;$('register-fx').disabled=false}
 };
 async function beginEdit(){
- try{assets=await (await fetch('/files')).json()}catch{alert('Could not load the file list');return}
+ try{await loadAssets()}catch{alert('Could not load the file list');return}
  if(!data?.live)return;
  snapshot=data.bank;draft=null;editorBaseline='';liveSourceDirty=false;$('num').value=String(data.live.n);
  const original=$('original');original.replaceChildren();
@@ -2444,7 +2449,7 @@ $('save').onclick=()=>{
  Object.assign(draft,{name:$('name').value.trim(),model:$('model').value,ir:$('ir').value,revIR:$('revIR').value});
  post({op:'save',n,before:snapshot[n]||null,preset:draft})
 }
-function start(){events?.close();if(document.hidden)return;events=new EventSource('/events');events.onmessage=refresh;events.onerror=()=>{$('conn').textContent='Reconnecting'};refresh()}
+function start(){events?.close();if(document.hidden)return;events=new EventSource('/events');events.onmessage=refresh;events.onerror=()=>{$('conn').textContent='Reconnecting'};loadAssets().catch(()=>{});refresh()}
 window.onpageshow=start;window.onpagehide=()=>events?.close();document.onvisibilitychange=start;
 </script></html>
 '''
