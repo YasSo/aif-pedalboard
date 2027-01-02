@@ -1,6 +1,7 @@
 [Unit]
 Description=AIF Pedalboard Bluetooth audio bridge
 PartOf=aif-pedalboard.service
+Wants=pipewire.service pipewire-pulse.service wireplumber.service
 After=aif-pedalboard.service aif-pedalboard-carla.service pipewire.service pipewire-pulse.service wireplumber.service
 
 [Service]
