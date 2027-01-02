@@ -1424,7 +1424,8 @@ def state():
         else:load_reasons[k]=preload_reason(pool,selected(v))
     current=read(live) if live.exists() else None
     with fx_monitor_lock:monitor=json.loads(json.dumps(fx_monitor));monitor_debug=json.loads(json.dumps(fx_monitor_debug))
-    return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=bank,live=current,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {},fxMonitor=monitor,fxMonitorEnabled=active_monitor_plugins(current['preset'] if current else None),fxMonitorDebug=monitor_debug)
+    loop_availability={key:bool(channel_for('capture',key+'_return') and channel_for('playback',key+'_send')) for key in ('loop1','loop2')}
+    return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=bank,live=current,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {},loopAvailability=loop_availability,fxMonitor=monitor,fxMonitorEnabled=active_monitor_plugins(current['preset'] if current else None),fxMonitorDebug=monitor_debug)
 def fx_available():
     helper=entry.with_name('fx.py')
     result=sp.run(['/usr/bin/python3','-I',str(helper),'list-json'],capture_output=True,text=True,timeout=60,check=True)
@@ -1752,6 +1753,8 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <dialog id="pedal"><header><span id="pedaltitle"></span><div class="bar"><button id="pedal-back">Back</button><button id="pedal-save" class="go">Save and apply</button><button id="pedal-done">Done</button></div></header><small id="pedalhelp"></small><div id="controls"></div></dialog>
 <script>
 const $=id=>document.getElementById(id), names={wah:'FX1',loop1:'Loop1 CH3',loop2:'Loop2 CH4',nam:'NAM',cab:'FX2',reverb:'FX3'},colors={wah:'#e2baff',loop1:'#ffbd7e',loop2:'#ffbd7e',nam:'#79e5c2',cab:'#98c6ff',reverb:'#a7b4ff'};
+function elementTitle(k,p){const i=p.order.indexOf(k);return i<0?'FX':`FX${i+1}`}
+function elementKind(k,p){if(k==='loop1'||k==='loop2')return 'External Loop';if(k==='nam')return 'TooB Neural Amp Modeler';if(k==='cab')return 'TooB Cab IR';return p.fx?.[k]||'Effect'}
 let data,draft,snapshot,busy=false,tick=0,events,loopPreviewTimer,loopPreviewQueue=Promise.resolve(),pedalPreviewTimer,pedalPreviewQueue=Promise.resolve(),pedalPreviewOriginal=new Map(),pedalPreviewPending=new Map(),boardPreviewTimer,boardPreviewQueue=Promise.resolve(),boardPreviewPending=null,boardPreviewTouched=false,compareBypassKey=null,editorBaseline='',lastCopySource='',standalonePedal=false,pedalOpenToken=0;
 function press(b,fn){
  b.onpointerdown=e=>{if(e.isPrimary&&!e.button&&!b.disabled)fn()};
@@ -1866,7 +1869,7 @@ function pedalPresetManager(k,name,fields){
 function openPedal(k){
  const modal=$('pedal'),body=$('controls'),name=pedalName(k);
  $('pedal-back').hidden=!standalonePedal;$('pedal-save').hidden=!standalonePedal;$('pedal-done').hidden=standalonePedal;
- $('pedaltitle').textContent=names[k]+' / '+name;
+ $('pedaltitle').textContent=elementTitle(k,draft)+' / '+((k==='loop1'||k==='loop2')?'External Loop':name);
  $('pedalhelp').textContent=(k==='loop1'||k==='loop2')?'Changes are auditioned immediately. Back discards them; Save and apply stores them in the preset.':'Changes preview immediately when the pedal is available in the current preview pool. Use Bypass for comparison to A/B the sound. Back restores the previous sound.';
  modal.style.setProperty('--accent',colors[k]);body.replaceChildren();
  if(k!=='loop1'&&k!=='loop2'){
@@ -1997,12 +2000,13 @@ function rack(p,editing){
  const info=channelName(bus.ins)+' in → '+channelName(bus.outs)+' out'+(!on?(bus.lr?' · L/R bypass':' · Bypass'):bus.pair?' · L/R':bus.outs===2?' · OUT 1 only':'');
  const mix=p.knobs?.[label]?.DryWet;
  const loopCfg=p.loops?.[k];
- const desc=k.startsWith('loop')?'CH'+(k==='loop1'?3:4)+' · Dry / RETURN '+Math.round((loopCfg?.mix??1)*100)+'%'+(loopCfg?.return_invert?' · Phase inverted':''): [(label||'').replace(/^TooB /,''),file.split('/').pop(),mix!=null?'Wet '+Math.round(100*mix)+'%':''].filter(Boolean).join('\n');
+ const loopReady=!k.startsWith('loop')||Boolean(data.loopAvailability?.[k]);
+ const desc=k.startsWith('loop')?'External Loop · CH'+(k==='loop1'?3:4)+' · Dry / RETURN '+Math.round((loopCfg?.mix??1)*100)+'%'+(loopCfg?.return_invert?' · Phase inverted':'')+(!loopReady?' · SEND/RETURN not assigned':''): [elementKind(k,p),file.split('/').pop(),mix!=null?'Wet '+Math.round(100*mix)+'%':''].filter(Boolean).join('\n');
  const b=btn('',null);b.className='face';b.title=desc;b.setAttribute('aria-pressed',on);
  b.innerHTML='<svg viewBox="0 0 30 25" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="'+pedalIcon(k,label,p)+'"/></svg>';
- const io=el('span',info);io.className='io';b.append(el('strong',names[k].split(' CH')[0]),io,el('span',desc),el('small',on?'ON':'OFF'));
- if(editing)b.onclick=()=>{p.enabled[k]=!on;rack(p,true);scheduleBoardPreview()};
- else press(b,()=>switcher(k,!on));
+ const io=el('span',info);io.className='io';b.append(el('strong',elementTitle(k,p)),io,el('span',desc),el('small',on?'ON':'OFF'));
+ if(editing)b.onclick=()=>{if(k.startsWith('loop')&&!data.loopAvailability?.[k]&&!on){$('hint').textContent=k==='loop1'?'Assign matching Loop1 SEND and RETURN channels first.':'Assign matching Loop2 SEND and RETURN channels first.';return}p.enabled[k]=!on;rack(p,true);scheduleBoardPreview()};
+ else press(b,()=>{if(k.startsWith('loop')&&!data.loopAvailability?.[k]&&!on){$('hint').textContent=k==='loop1'?'Assign matching Loop1 SEND and RETURN channels first.':'Assign matching Loop2 SEND and RETURN channels first.';return}switcher(k,!on)});
  box.append(b);
  const gear=btn('⚙︎',()=>{
   if(editing){standalonePedal=false;openPedal(k);return}
@@ -2010,7 +2014,7 @@ function rack(p,editing){
   if(!standaloneDraft()){standalonePedal=false;return}
   if(k==='loop1'||k==='loop2'){openPedal(k);return}
   const modal=$('pedal'),body=$('controls'),token=++pedalOpenToken;
-  $('pedaltitle').textContent=names[k]+' / '+pedalName(k);
+  $('pedaltitle').textContent=elementTitle(k,p)+' / '+elementKind(k,p);
   $('pedal-back').hidden=false;$('pedal-save').hidden=false;$('pedal-done').hidden=true;
   $('pedalhelp').textContent='Loading pedal settings…';modal.style.setProperty('--accent',colors[k]);
   body.replaceChildren(el('small','Loading pedal settings…'));
@@ -2021,7 +2025,7 @@ function rack(p,editing){
    if(token===pedalOpenToken&&modal.open){$('pedalhelp').textContent='Could not load pedal settings.';body.replaceChildren(el('small',error.message))}
   }),0)
  });
- gear.setAttribute('aria-label',names[k]+' settings');gear.className='settings';box.append(gear)
+ gear.setAttribute('aria-label',elementTitle(k,p)+' settings');gear.className='settings';box.append(gear)
  if(editing&&p.order.length>1){
  const ar=el('div','');ar.className='ar';
  for(const d of [1,-1]){
@@ -2036,10 +2040,10 @@ function rack(p,editing){
  if(root.nextElementSibling?.classList.contains('element-tools'))root.nextElementSibling.remove();
  if(editing){
   const tools=document.createElement('div');tools.className='element-tools';
-  const pick=document.createElement('select');pick.setAttribute('aria-label','Add an FX or external Loop');
-  pick.add(new Option('Add an FX or external Loop…',''));
-  const labels={wah:'FX1',loop1:'External Loop 1',loop2:'External Loop 2',nam:'NAM',cab:'Cab IR',reverb:'Reverb'};
-  for(const key of Object.keys(names))if(!p.order.includes(key))pick.add(new Option(labels[key],key));
+  const pick=document.createElement('select');pick.setAttribute('aria-label','Add FX type');
+  pick.add(new Option('Add FX type…',''));
+  const labels={wah:'ZynAlienWah',loop1:'External Loop · Loop1',loop2:'External Loop · Loop2',nam:'TooB Neural Amp Modeler',cab:'TooB Cab IR',reverb:'TooB Convolution Reverb'};
+  for(const key of Object.keys(names))if(!p.order.includes(key)&&(!key.startsWith('loop')||data.loopAvailability?.[key]))pick.add(new Option(labels[key],key));
   const add=btn('Add',()=>{
    const key=pick.value;if(!key)return;
    if(p.order.length>=6){$('hint').textContent='A pedalboard can contain up to six elements.';return}

@@ -120,18 +120,18 @@ def main(s):
             screen.noutrefresh()
             if s is not screen: s.noutrefresh()
             curses.doupdate()
-        keys=['wah','loop1','loop2','nam','cab','reverb']; titles=['FX1','LOOP 1','LOOP 2','NAM','FX2','FX3']
-        title_by_key=dict(zip(keys,titles))
+        keys=['wah','loop1','loop2','nam','cab','reverb']
         enabled=p.get('enabled',{}) if isinstance(p,dict) else {}
         preset_order=p.get('order',keys) if isinstance(p,dict) else keys
         if not isinstance(preset_order,list) or len(set(preset_order))!=len(preset_order) or any(k not in keys for k in preset_order): preset_order=keys
+        title_by_key={key:f'FX{i+1}' for i,key in enumerate(preset_order)}
         fx=p.get('fx',{}) if isinstance(p,dict) else {}
         if not isinstance(fx,dict): fx={}
         if not isinstance(enabled,dict): enabled={}
-        details={'wah':fx.get('wah','Effect'),'loop1':'CH3 SEND/RETURN','loop2':'CH4 SEND/RETURN',
-                 'nam':Path(str(p.get('model',''))).name or 'No model',
-                 'cab':Path(str(p.get('ir','') or fx.get('cab',''))).name or str(fx.get('cab','Effect')),
-                 'reverb':Path(str(p.get('revIR',''))).name or str(fx.get('reverb','Effect'))}
+        details={'wah':fx.get('wah','Effect'),'loop1':'External Loop · CH3','loop2':'External Loop · CH4',
+                 'nam':'NAM · '+(Path(str(p.get('model',''))).name or 'No model'),
+                 'cab':'Cab IR · '+(Path(str(p.get('ir','') or fx.get('cab',''))).name or str(fx.get('cab','Effect'))),
+                 'reverb':'Reverb · '+(Path(str(p.get('revIR',''))).name or str(fx.get('reverb','Effect')))}
         if width <= 100 or visible_h <= 30:
             # Boxed 100x30 layout for the physical 800x480 panel.
             right=width-2
@@ -164,8 +164,6 @@ def main(s):
                 active=bool(enabled.get(key,False)) if p else False
                 state='ON' if active else ('OFF' if p else 'WAIT')
                 detail=str(details.get(key,''))
-                if key=='loop1': detail='CH3 SEND/RETURN'
-                elif key=='loop2': detail='CH4 SEND/RETURN'
                 line=f'{title_by_key[key]:<6} {state:<4} {detail}'
                 if len(line)>room: line=line[:room-1]+'~'
                 put(row,side,line,reverse=not active,bold=active)
@@ -185,8 +183,6 @@ def main(s):
                 put(19,x,'│'+title.center(cell-2)[:cell-2]+'│',reverse=not active,bold=True,highlight=active)
                 put(20,x,'│'+('ON' if active else ('OFF' if p else 'WAIT')).center(cell-2)+'│',reverse=not active,bold=True,highlight=active)
                 detail=str(details.get(key,''))
-                if key=='loop1': detail='CH3 SEND'
-                elif key=='loop2': detail='CH4 SEND'
                 limit=cell-2
                 first=detail[:limit]; second=detail[limit:2*limit]
                 if len(detail)>2*limit: second=second[:limit-1]+'~'
