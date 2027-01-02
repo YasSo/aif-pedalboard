@@ -23,6 +23,7 @@ live=runtime/'aif-pedalboard-board.json'
 fx_monitor_lock=Lock()
 fx_monitor={}
 fx_monitor_revision=0
+fx_monitor_debug={'udpPackets':0,'tcpConnections':0,'tcpPackets':0,'callbacks':0,'updates':0,'lastPath':'','lastTags':'','lastAction':None,'lastPlugin':None,'lastParameter':None,'lastError':''}
 CARLA_OSC_CALLBACK=5
 FX_OUTPUTS={
  'http://two-play.com/plugins/toob-tuner':{0:'FREQ'},
@@ -1219,8 +1220,13 @@ def carla_monitor_packet(packet):
     global fx_monitor_revision
     try:
         address,offset=osc_read_string(packet,0);tags,offset=osc_read_string(packet,offset)
+        with fx_monitor_lock:
+            fx_monitor_debug['lastPath']=address;fx_monitor_debug['lastTags']=tags;fx_monitor_debug['lastAt']=time.time()
         if not address.endswith('/ctrl/cb') or tags!=',iiiiifs' or len(packet)<offset+24:return
         action,plugin_id,param_index,value2,value3,value=struct.unpack_from('>iiiii f'.replace(' ',''),packet,offset)
+        with fx_monitor_lock:
+            fx_monitor_debug.update(lastAction=action,lastPlugin=plugin_id,lastParameter=param_index)
+            if action==CARLA_OSC_CALLBACK:fx_monitor_debug['callbacks']+=1
         if action!=CARLA_OSC_CALLBACK:return
         uris=carla_plugin_uris()
         uri=uris[plugin_id] if 0<=plugin_id<len(uris) else ''
@@ -1230,12 +1236,15 @@ def carla_monitor_packet(packet):
                 item=fx_monitor.setdefault(str(plugin_id),{'uri':uri,'values':{}})
                 value=float(value)
                 if item['values'].get(port)!=value:
-                    item['values'][port]=value;item['updated']=time.time();fx_monitor_revision+=1
-    except (ValueError,UnicodeError,struct.error,IndexError):return
+                    item['values'][port]=value;item['updated']=time.time();fx_monitor_revision+=1;fx_monitor_debug['updates']+=1
+    except (ValueError,UnicodeError,struct.error,IndexError) as error:
+        with fx_monitor_lock:fx_monitor_debug['lastError']=str(error)
+        return
 def carla_monitor_tcp(sock):
     sock.listen(4)
     while True:
         conn,_=sock.accept()
+        with fx_monitor_lock:fx_monitor_debug['tcpConnections']+=1
         with conn:
             while True:
                 try:
@@ -1253,6 +1262,7 @@ def carla_monitor_tcp(sock):
                         if not chunk:break
                         packet+=chunk
                     if len(packet)!=size:break
+                    with fx_monitor_lock:fx_monitor_debug['tcpPackets']+=1
                     carla_monitor_packet(packet)
                 except OSError:break
 def carla_monitor():
@@ -1278,6 +1288,7 @@ def carla_monitor():
         except socket.timeout:continue
         except OSError as error:
             print('AIFPB FX monitor OSC receive:',error,file=sys.stderr);time.sleep(1);continue
+        with fx_monitor_lock:fx_monitor_debug['udpPackets']+=1
         carla_monitor_packet(packet)
 def midi():
     Thread(target=midi_routing_worker,daemon=True,name='aifpb-midi-routing').start()
@@ -1311,8 +1322,8 @@ def state():
     for k,v in bank.items():
         if pool and match(pool,selected(v)):loaded.append(int(k))
         else:load_reasons[k]=preload_reason(pool,selected(v))
-    with fx_monitor_lock:monitor=json.loads(json.dumps(fx_monitor))
-    return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=load_bank(),live=read(live) if live.exists() else None,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {},fxMonitor=monitor)
+    with fx_monitor_lock:monitor=json.loads(json.dumps(fx_monitor));monitor_debug=json.loads(json.dumps(fx_monitor_debug))
+    return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=load_bank(),live=read(live) if live.exists() else None,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {},fxMonitor=monitor,fxMonitorDebug=monitor_debug)
 def fx_available():
     helper=entry.with_name('fx.py')
     result=sp.run(['/usr/bin/python3','-I',str(helper),'list-json'],capture_output=True,text=True,timeout=60,check=True)
@@ -2033,8 +2044,8 @@ function renderFxMonitor(items){
  for(const item of Object.values(items)){
   const v=item.values||{},card=document.createElement('div');card.className='fx-monitor-card';
   if(item.uri==='http://two-play.com/plugins/toob-tuner'){
-   const hz=Number(v.FREQ),title=document.createElement('b'),value=document.createElement('span');title.textContent='TUNER';
-   if(Number.isFinite(hz)&&hz>0){const midi=69+12*Math.log2(hz/440),nearest=Math.round(midi),names=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'],note=names[(nearest%12+12)%12],octave=Math.floor(nearest/12)-1,cents=Math.round((midi-nearest)*100);value.textContent=note+octave+'  '+(cents>0?'+':'')+cents+'¢  '+hz.toFixed(1)+' Hz'}else value.textContent='No signal';
+   const midi=Number(v.FREQ),title=document.createElement('b'),value=document.createElement('span');title.textContent='TUNER';
+   if(Number.isFinite(midi)&&midi>=0){const nearest=Math.round(midi),names=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'],note=names[(nearest%12+12)%12],octave=Math.floor(nearest/12)-1,cents=Math.round((midi-nearest)*100),hz=440*Math.pow(2,(midi-69)/12);value.textContent=note+octave+'  '+(cents>0?'+':'')+cents+'¢  '+hz.toFixed(1)+' Hz'}else value.textContent='No signal';
    card.append(title,value)
   }else{
    const title=document.createElement('b'),value=document.createElement('span');
