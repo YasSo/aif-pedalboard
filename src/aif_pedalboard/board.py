@@ -582,7 +582,7 @@ def files(allow_factory=()):
     for key,folder in dirs.items():
         suffix='.nam' if key=='model' else '.wav'
         roots=[folder,home/'Carla'/('Models' if key=='model' else 'IR'),asset_dirs[key]]
-        if key=='revIR':roots=[folder,home/'Carla/ReverbIR',asset_dirs[key]]
+        if key=='revIR':roots=[folder,home/'Carla/ReverbIR',asset_dirs[key],Path('/usr/lib/lv2/ToobAmp.lv2/impulseFiles/reverb')]
         if key=='ir':roots.append(Path('/usr/lib/lv2/ToobAmp.lv2/impulseFiles/CabIR'))
         choices={}
         if key=='model':roots=[roots[2],roots[1],roots[0]]
@@ -939,18 +939,23 @@ def generated_assets_match(sel,pool):
     if not rows or not generated.exists():return False
     try:plugins=ET.parse(generated).getroot().findall('Plugin')
     except (OSError,ET.ParseError):return False
-    for key in types:
+    indices={key:rows[key]['id'] for key in types}
+    if sel.get('revIR'):
+        name=defaults['reverb']
+        matches=[i for i,plugin in enumerate(plugins) if plugin.findtext('Info/Name')==name]
+        if len(matches)!=1:return False
+        indices['revIR']=matches[0]
+    for key,index in indices.items():
         expected=sel.get(key,'')
         if not expected:continue
-        index=rows[key]['id']
         if not 0<=index<len(plugins):return False
         custom=next((item for item in plugins[index].findall('Data/CustomData')
                      if item.findtext('Key','')==tags[key]),None)
         if custom is None:return False
         value=custom.findtext('Value','')
         if not value:return False
-        if rows[key]['name'].startswith('AIFPB') and not Path(value).is_absolute():return False
-        target=Path(value).expanduser() if Path(value).is_absolute() else dirs[key]/value
+        if not Path(value).is_absolute():return False
+        target=Path(value).expanduser()
         try:
             if target.resolve(strict=True)!=Path(expected).expanduser().resolve(strict=True):return False
         except (OSError,RuntimeError):return False
@@ -1080,7 +1085,6 @@ def preview_board(req):
         switch_pool(p,pool,rows)
 
 def render(sel):
-    import hashlib
     tree=ET.parse(baseproject)
     root=tree.getroot()
     write_knobs(root,sel.get('knobs',{}))
@@ -1091,11 +1095,8 @@ def render(sel):
         if value not in available[key]:raise ValueError('File not found: '+str(value))
         nodes=[e.find('Value') for e in root.findall('.//CustomData') if e.findtext('Key')==tags[key]]
         if len(nodes)!=1 or nodes[0] is None:raise ValueError('Target not found in Carla settings: '+key)
-        dirs[key].mkdir(parents=True,exist_ok=True)
-        link=dirs[key]/('aif-pedalboard-'+hashlib.sha256(value.encode()).hexdigest()[:24]+Path(value).suffix)
-        if not link.is_symlink():link.symlink_to(value)
-        if link.resolve()!=Path(value):raise ValueError('Symbolic link target mismatch')
-        nodes[0].text=link.name
+        target=Path(value).expanduser().resolve(strict=True)
+        nodes[0].text=str(target)
     for patch in root.findall('ExternalPatchbay'):
         for e in patch.findall('Connection'):patch.remove(e)
     return root
@@ -1705,7 +1706,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <dialog id="pedal"><header><span id="pedaltitle"></span><div class="bar"><button id="pedal-back">Back</button><button id="pedal-save" class="go">Save and apply</button><button id="pedal-done">Done</button></div></header><small id="pedalhelp"></small><div id="controls"></div></dialog>
 <script>
 const $=id=>document.getElementById(id), names={wah:'FX1',loop1:'Loop1 CH3',loop2:'Loop2 CH4',nam:'NAM',cab:'FX2',reverb:'FX3'},colors={wah:'#e2baff',loop1:'#ffbd7e',loop2:'#ffbd7e',nam:'#79e5c2',cab:'#98c6ff',reverb:'#a7b4ff'};
-let data,draft,snapshot,busy=false,tick=0,events,loopPreviewTimer,loopPreviewQueue=Promise.resolve(),pedalPreviewTimer,pedalPreviewQueue=Promise.resolve(),pedalPreviewOriginal=new Map(),pedalPreviewPending=new Map(),boardPreviewTimer,boardPreviewQueue=Promise.resolve(),boardPreviewPending=null,boardPreviewTouched=false,compareBypassKey=null,editorBaseline='',lastCopySource='',liveSourceDirty=false,standalonePedal=false;
+let data,draft,snapshot,busy=false,tick=0,events,loopPreviewTimer,loopPreviewQueue=Promise.resolve(),pedalPreviewTimer,pedalPreviewQueue=Promise.resolve(),pedalPreviewOriginal=new Map(),pedalPreviewPending=new Map(),boardPreviewTimer,boardPreviewQueue=Promise.resolve(),boardPreviewPending=null,boardPreviewTouched=false,compareBypassKey=null,editorBaseline='',lastCopySource='',standalonePedal=false;
 function press(b,fn){
  b.onpointerdown=e=>{if(e.isPrimary&&!e.button&&!b.disabled)fn()};
  b.onclick=e=>{if(!e.detail)fn()}
@@ -2354,24 +2355,25 @@ $('register-fx').onclick=async()=>{
 async function beginEdit(showEditor=true){
  try{await loadAssets()}catch{alert('Could not load the file list');return}
  if(!data?.live)return;
- snapshot=data.bank;draft=null;editorBaseline='';liveSourceDirty=false;$('num').value=String(data.live.n);
+ snapshot=data.bank;draft=null;editorBaseline='';$('num').value=String(data.live.n);
  const original=$('original');original.replaceChildren();
  for(const [n,p] of Object.entries(snapshot)){
   const changed=+n===data.live.n&&JSON.stringify(data.live.preset)!==JSON.stringify(p);
   original.add(new Option(n+' · '+p.name+(changed?' *':''),n))
  }
  lastCopySource=String(data.live.n);original.value=lastCopySource;
+ loadDraft(lastCopySource,snapshot[lastCopySource],showEditor);
  original.onchange=()=>{
   const source=original.value;
   if(editorDirty()&&!confirm('Discard unsaved changes and load the selected preset?')){original.value=lastCopySource;return}
   compareBypassKey=null;restoreBoardPreview();restorePedalPreview();
-  const target=$('num').value||String(data.live.n),sourcePreset=source===String(data.live.n)?data.live.preset:snapshot[source];
-  loadDraft(target,sourcePreset,showEditor);liveSourceDirty=source===String(data.live.n)&&JSON.stringify(sourcePreset)!==JSON.stringify(snapshot[source]);lastCopySource=source
+  const target=$('num').value||String(data.live.n),sourcePreset=snapshot[source];
+  loadDraft(target,sourcePreset,showEditor);lastCopySource=source
  };
- original.onchange();return true
+ return true
 }
-function editorFingerprint(){return JSON.stringify({preset:{...draft,name:$('name').value},target:$('num').value})}
-function editorDirty(){return !!draft&&(liveSourceDirty||editorFingerprint()!==editorBaseline)}
+function editorFingerprint(){return JSON.stringify({preset:{...draft,name:$('name').value}})}
+function editorDirty(){return !!draft&&editorFingerprint()!==editorBaseline}
 function loadDraft(n,item,showEditor=true){
  draft=JSON.parse(JSON.stringify(item));
  $('num').value=n;$('name').value=draft.name;channels(draft,true);
