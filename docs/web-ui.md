@@ -32,10 +32,8 @@ Open the hamburger menu to reach asset and FX management, **AIF Channel Assignme
 
 The gear button on a loop card configures CH3 or CH4:
 
-- `Insert`: send audio out and use the signal returned to the input.
-- `Parallel Mix`: blend the original signal with the RETURN signal. 0% is original only; 100% is RETURN only.
-- `Send + Thru`: send audio out while passing the original signal onward.
-- `Invert return phase`: invert the RETURN signal's phase. This option is unavailable in `Send + Thru` mode.
+- `Dry / RETURN mix`: blend the original signal with the signal from the external RETURN. 0% passes the original signal only; 100% uses the RETURN only. The SEND remains active at every setting.
+- `Invert return phase`: invert the RETURN signal's phase before mixing.
 
 ## Editing and saving presets
 

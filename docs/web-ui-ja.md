@@ -32,10 +32,8 @@ TooB Tuner、TooB One-Button Looper、TooB 4Looper が現在のプリセット�
 
 ループカードの歯車では、CH3/CH4の動作を設定できます。
 
-- `Insert`: SENDへ送り、RETURNから戻った信号を使います。
-- `Parallel Mix`: 原音とRETURNの音を混ぜます。0%は原音のみ、100%はRETURNのみです。
-- `Send + Thru`: SENDへ送りながら、原音もそのまま先へ通します。
-- `Invert return phase`: RETURN信号の位相を反転します。`Send + Thru` では使えません。
+- `Dry / RETURN mix`: 原音と外部 RETURN の信号を混ぜます。0%は原音のみ、100%はRETURNのみです。どの設定でも SEND への出力は続きます。
+- `Invert return phase`: ミックスする前にRETURN信号の位相を反転します。
 
 ## プリセットの編集と保存
 

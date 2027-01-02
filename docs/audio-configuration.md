@@ -52,7 +52,7 @@ Hardware and display options should be global settings, separate from per-preset
 
 The system should re-detect devices at startup and report a missing or changed device. It should not silently switch to an arbitrary interface when several are attached. A settings page can offer a confirmed replacement and show which routes will be available. Hot-plug recovery can be added after the initial device-selection flow is reliable.
 
-The signal-chain editor should distinguish **Add pedal** from **Add splitter**. A pedal is a serial effect or external SEND/RETURN node. A splitter creates parallel branches that can contain other pedals or loops and then merge with an adjustable mix. The current Loop `Parallel Mix` blends its dry input with its own RETURN; it is not a general parallel-routing facility.
+The signal-chain editor should distinguish **Add pedal** from **Add splitter**. A pedal is a serial effect or external SEND/RETURN node. A splitter creates parallel branches that can contain other pedals or external effects and then merge with an adjustable mix. The current external Loop has a continuous dry/RETURN blend, but it is not yet a general parallel-routing facility.
 
 ## TUI layout direction
 

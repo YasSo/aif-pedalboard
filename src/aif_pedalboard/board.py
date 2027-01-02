@@ -1,6 +1,7 @@
 import select
 import re
 import os,sys,time,json,fcntl,subprocess as sp,socket,tempfile
+from copy import deepcopy
 from urllib.parse import unquote,urlsplit
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
@@ -83,7 +84,10 @@ def load_bank():
     for path in sorted(preset_dir.glob('[0-9]*.json')):
         if not re.fullmatch(r'\d+\.json',path.name):continue
         try:
-            k=number(int(path.stem));p=validate_preset(read(path))
+            k=number(int(path.stem));raw=read(path);p=validate_preset(deepcopy(raw))
+            if p!=raw:
+                save(path.with_suffix(path.suffix+'.bak'),raw)
+                save(path,p)
         except Exception as error:
             backup=path.with_suffix(path.suffix+'.bak')
             try:
@@ -112,9 +116,19 @@ def check(p):
     p.setdefault('loops',{})
     if not isinstance(p['loops'],dict):raise ValueError('Loop settings must be an object')
     for key in ('loop1','loop2'):
-        value=p['loops'].setdefault(key,{'mode':'insert','mix':0.5,'return_invert':False})
-        if (not isinstance(value,dict) or set(value)!={'mode','mix','return_invert'} or
-            value['mode'] not in ('insert','send_thru','parallel_mix') or
+        value=p['loops'].setdefault(key,{'mix':1.0,'return_invert':False})
+        if not isinstance(value,dict):
+            raise ValueError('Invalid loop settings: '+key)
+        if 'mode' in value:
+            if (set(value)!={'mode','mix','return_invert'} or
+                value['mode'] not in ('insert','send_thru','parallel_mix') or
+                type(value['mix']) not in (int,float) or not 0<=value['mix']<=1 or
+                type(value['return_invert']) is not bool):
+                raise ValueError('Invalid loop settings: '+key)
+            mix={'insert':1.0,'send_thru':0.0,'parallel_mix':float(value['mix'])}[value['mode']]
+            value={'mix':mix,'return_invert':value['return_invert']}
+            p['loops'][key]=value
+        if (set(value)!={'mix','return_invert'} or
             type(value['mix']) not in (int,float) or not 0<=value['mix']<=1 or
             type(value['return_invert']) is not bool):
             raise ValueError('Invalid loop settings: '+key)
@@ -440,8 +454,7 @@ def plan(p):
             if not out(i+2) or not cap(i+2):raise ValueError(k+' SEND and RETURN are not assigned')
             result.update((signal,f'AIFPBLoopDSP:loop{i}_in') for signal in signals)
             result.add((f'AIFPBLoopDSP:loop{i}_send',out(i+2)))
-            if p['loops'][k]['mode']!='send_thru':
-                result.add((cap(i+2),f'AIFPBLoopDSP:loop{i}_return'))
+            result.add((cap(i+2),f'AIFPBLoopDSP:loop{i}_return'))
             signals=[f'AIFPBLoopDSP:loop{i}_out']
             stereo=False
             continue
@@ -534,7 +547,7 @@ def change(old,new):
     if last_error:raise RuntimeError('Route verification failed: '+str(last_error))
     raise RuntimeError('Route verification failed: JACK connection graph did not settle')
 def set_loop_dsp(p):
-    payload=''.join(f"{i} {p['loops'][f'loop{i}']['mode']} {p['loops'][f'loop{i}']['mix']:.6f} {int(p['loops'][f'loop{i}']['return_invert'])}\n" for i in (1,2)).encode()
+    payload=''.join(f"{i} {p['loops'][f'loop{i}']['mix']:.6f} {int(p['loops'][f'loop{i}']['return_invert'])}\n" for i in (1,2)).encode()
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:sock.sendto(payload,('127.0.0.1',38865))
 def route(p):
     new=plan(p)
@@ -557,8 +570,7 @@ def preview_loops(values):
         p=dict(current)
         p['loops']={k:dict(v) for k,v in current.get('loops',{}).items()}
         for key,value in values.items():
-            if (not isinstance(value,dict) or set(value)!={'mode','mix','return_invert'} or
-                value['mode'] not in ('insert','send_thru','parallel_mix') or
+            if (not isinstance(value,dict) or set(value)!={'mix','return_invert'} or
                 type(value['mix']) not in (int,float) or not 0<=value['mix']<=1 or
                 type(value['return_invert']) is not bool):
                 raise ValueError('Invalid loop preview: '+key)
@@ -1847,14 +1859,8 @@ function openPedal(k){
   compare.onchange=()=>{compareBypassKey=compare.checked?k:null;scheduleBoardPreview()};row.append(compare);body.append(row)
  }
  if(k==='loop1'||k==='loop2'){
-  draft.loops??={};draft.loops[k]??={mode:'insert',mix:.5,return_invert:false};
+  draft.loops??={};draft.loops[k]??={mix:1,return_invert:false};
   const cfg=draft.loops[k];
-  const mode=document.createElement('select');
-  mode.add(new Option('Insert — send out, use return','insert'));
-  mode.add(new Option('Parallel Mix — blend original and return','parallel_mix'));
-  mode.add(new Option('Send + Thru — send out, original continues','send_thru'));
-  mode.value=cfg.mode;mode.setAttribute('aria-label','Loop mode');
-  const modeRow=el('label','Mode');modeRow.className='param';modeRow.append(mode);body.append(modeRow);
   const mixRow=el('div','');mixRow.className='param';
   const mixLabel=el('span','Dry / RETURN mix');
   const mix=document.createElement('input');mix.type='range';mix.min=0;mix.max=100;mix.step=1;mix.value=Math.round(cfg.mix*100);mix.setAttribute('aria-label','Return blend');
@@ -1863,8 +1869,7 @@ function openPedal(k){
   body.append(el('small','0% = original only · 100% = RETURN only'));
   const phaseRow=el('label','Invert return phase');phaseRow.className='param';
   const phase=document.createElement('input');phase.type='checkbox';phase.checked=cfg.return_invert;phase.setAttribute('aria-label','Invert return phase');phaseRow.append(phase);body.append(phaseRow);
-  const update=()=>{const parallel=mode.value==='parallel_mix',phaseDisabled=mode.value==='send_thru';mix.disabled=mixNum.disabled=!parallel;phase.disabled=phaseDisabled;mixRow.classList.toggle('disabled-param',!parallel);phaseRow.classList.toggle('disabled-param',phaseDisabled);cfg.mode=mode.value;cfg.mix=Number(mixNum.value)/100;cfg.return_invert=phase.checked;scheduleLoopPreview(k,cfg)};
-  mode.onchange=update;
+  const update=()=>{cfg.mix=Number(mixNum.value)/100;cfg.return_invert=phase.checked;scheduleLoopPreview(k,cfg)};
   mix.oninput=()=>{mixNum.value=mix.value;update()};
   mixNum.oninput=()=>{if(mixNum.validity.valid&&mixNum.value!==''){mix.value=mixNum.value;update()}};
   phase.onchange=update;update();
@@ -1932,12 +1937,7 @@ function openPedal(k){
 
 const icons={wah:'M1 12Q5 -6 10 12T19 12T29 12',loop1:'M3 12V4H25V19H4M10 14L4 19L10 24',loop2:'M3 12V4H25V19H4M10 14L4 19L10 24',nam:'M2 14V8M8 20V2M14 17V6M20 21V3M26 14V8',cab:'M4 2H25V22H4ZM21 12A6.5 6.5 0 1 1 8 12A6.5 6.5 0 1 1 21 12',reverb:'M2 4V20M8 2V22M14 5V19M20 7V17M26 9V15'};
 function pedalIcon(k,label,p){
- if(k==='loop1'||k==='loop2'){
-  const mode=p.loops?.[k]?.mode;
-  if(mode==='parallel_mix')return 'M2 12H8M8 12V4H20V12M8 12V20H20V12M20 12H28';
-  if(mode==='send_thru')return 'M2 12H8M8 12V4H27M8 12V20H27';
-  return icons[k]
- }
+ if(k==='loop1'||k==='loop2')return icons[k];
  const n=(label||'').toLowerCase();
  if(/cab|impulse|speaker/.test(n))return icons.cab;
  if(/reverb|delay|echo/.test(n))return icons.reverb;
@@ -1979,8 +1979,8 @@ function rack(p,editing){
  const channelName=n=>n===1?'Mono':n===2?'Stereo':n+' channels';
  const info=channelName(bus.ins)+' in → '+channelName(bus.outs)+' out'+(!on?(bus.lr?' · L/R bypass':' · Bypass'):bus.pair?' · L/R':bus.outs===2?' · OUT 1 only':'');
  const mix=p.knobs?.[label]?.DryWet;
- const loopCfg=p.loops?.[k],loopMode=loopCfg?.mode==='send_thru'?'Send + Thru':loopCfg?.mode==='parallel_mix'?'Parallel Mix':'Insert';
- const desc=k.startsWith('loop')?'CH'+(k==='loop1'?3:4)+' · '+loopMode+(loopCfg?.mode==='parallel_mix'?' · '+Math.round(loopCfg.mix*100)+'%'+(loopCfg.return_invert?' · Phase inverted':''):''): [(label||'').replace(/^TooB /,''),file.split('/').pop(),mix!=null?'Wet '+Math.round(100*mix)+'%':''].filter(Boolean).join('\n');
+ const loopCfg=p.loops?.[k];
+ const desc=k.startsWith('loop')?'CH'+(k==='loop1'?3:4)+' · Dry / RETURN '+Math.round((loopCfg?.mix??1)*100)+'%'+(loopCfg?.return_invert?' · Phase inverted':''): [(label||'').replace(/^TooB /,''),file.split('/').pop(),mix!=null?'Wet '+Math.round(100*mix)+'%':''].filter(Boolean).join('\n');
  const b=btn('',null);b.className='face';b.title=desc;b.setAttribute('aria-pressed',on);
  b.innerHTML='<svg viewBox="0 0 30 25" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="'+pedalIcon(k,label,p)+'"/></svg>';
  const io=el('span',info);io.className='io';b.append(el('strong',names[k].split(' CH')[0]),io,el('span',desc),el('small',on?'ON':'OFF'));
@@ -2544,7 +2544,7 @@ function restorePedalPreview(){
 }
 function scheduleLoopPreview(k,cfg){
  clearTimeout(loopPreviewTimer);
- const value={[k]:{mode:cfg.mode,mix:cfg.mix,return_invert:cfg.return_invert}};
+ const value={[k]:{mix:cfg.mix,return_invert:cfg.return_invert}};
  loopPreviewTimer=setTimeout(()=>{
   loopPreviewQueue=loopPreviewQueue.catch(()=>{}).then(async()=>{
    const r=await fetch('/preview-loop',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify({loops:value})});

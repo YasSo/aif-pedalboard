@@ -10,8 +10,7 @@
 #include <unistd.h>
 #include <time.h>
 
-enum { INSERT=0, SEND_THRU=1, PARALLEL_MIX=2 };
-typedef struct { jack_port_t *in,*send,*ret,*out; int mode; float mix; int invert; } loop_t;
+typedef struct { jack_port_t *in,*send,*ret,*out; float mix; int invert; } loop_t;
 static loop_t loops[2];
 static atomic_int stopped=0;
 static int control_fd=-1;
@@ -22,20 +21,17 @@ static int process(jack_nframes_t n, void *arg) {
   while ((got=recv(control_fd,msg,sizeof(msg)-1,MSG_DONTWAIT))>0) {
     msg[got]='\0'; char *save=NULL;
     for (char *line=strtok_r(msg,"\n",&save); line; line=strtok_r(NULL,"\n",&save)) {
-      unsigned ix,inv; float mix; char mode[24];
-      if (sscanf(line,"%u %23s %f %u",&ix,mode,&mix,&inv)!=4 || ix<1 || ix>2) continue;
-      loops[ix-1].mode=!strcmp(mode,"send_thru")?SEND_THRU:!strcmp(mode,"parallel_mix")?PARALLEL_MIX:INSERT;
+      unsigned ix,inv; float mix;
+      if (sscanf(line,"%u %f %u",&ix,&mix,&inv)!=3 || ix<1 || ix>2) continue;
       loops[ix-1].mix=fminf(1.f,fmaxf(0.f,mix)); loops[ix-1].invert=inv?1:0;
     }
   }
   for (unsigned i=0;i<2;i++) {
     float *in=jack_port_get_buffer(loops[i].in,n), *send=jack_port_get_buffer(loops[i].send,n);
     float *ret=jack_port_get_buffer(loops[i].ret,n), *out=jack_port_get_buffer(loops[i].out,n);
-    int mode=loops[i].mode; float mix=loops[i].mix, sign=loops[i].invert?-1.f:1.f;
+    float mix=loops[i].mix, sign=loops[i].invert?-1.f:1.f;
     memcpy(send,in,n*sizeof(float));
-    if (mode==INSERT) for (jack_nframes_t f=0;f<n;f++) out[f]=sign*ret[f];
-    else if (mode==SEND_THRU) memcpy(out,in,n*sizeof(float));
-    else for (jack_nframes_t f=0;f<n;f++) out[f]=(1.f-mix)*in[f]+sign*mix*ret[f];
+    for (jack_nframes_t f=0;f<n;f++) out[f]=(1.f-mix)*in[f]+sign*mix*ret[f];
   }
   return 0;
 }
@@ -59,7 +55,7 @@ int main(void) {
       snprintf(name,sizeof(name),"loop%u_send",i+1); loops[i].send=reg(c,name,JackPortIsOutput);
       snprintf(name,sizeof(name),"loop%u_return",i+1); loops[i].ret=reg(c,name,JackPortIsInput);
       snprintf(name,sizeof(name),"loop%u_out",i+1); loops[i].out=reg(c,name,JackPortIsOutput);
-      loops[i].mode=INSERT; loops[i].mix=.5f; loops[i].invert=0;
+      loops[i].mix=1.f; loops[i].invert=0;
       if(!loops[i].in||!loops[i].send||!loops[i].ret||!loops[i].out)ok=0;
     }
     if(!ok||jack_set_process_callback(c,process,NULL)) {
