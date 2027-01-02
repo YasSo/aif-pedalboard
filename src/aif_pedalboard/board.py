@@ -23,7 +23,7 @@ live=runtime/'aif-pedalboard-board.json'
 fx_monitor_lock=Lock()
 fx_monitor={}
 fx_monitor_revision=0
-fx_monitor_debug={'udpPackets':0,'tcpConnections':0,'tcpPackets':0,'callbacks':0,'updates':0,'lastPath':'','lastTags':'','lastAction':None,'lastPlugin':None,'lastParameter':None,'lastError':''}
+fx_monitor_debug={'udpPackets':0,'tcpConnections':0,'tcpPackets':0,'callbacks':0,'parameters':0,'updates':0,'lastPath':'','lastTags':'','lastAction':None,'lastPlugin':None,'lastParameter':None,'lastError':''}
 CARLA_OSC_CALLBACK=5
 FX_OUTPUTS={
  'http://two-play.com/plugins/toob-tuner':{0:'FREQ'},
@@ -1222,12 +1222,16 @@ def carla_monitor_packet(packet):
         address,offset=osc_read_string(packet,0);tags,offset=osc_read_string(packet,offset)
         with fx_monitor_lock:
             fx_monitor_debug['lastPath']=address;fx_monitor_debug['lastTags']=tags;fx_monitor_debug['lastAt']=time.time()
-        if not address.endswith('/ctrl/cb') or tags!=',iiiiifs' or len(packet)<offset+24:return
-        action,plugin_id,param_index,value2,value3,value=struct.unpack_from('>iiiii f'.replace(' ',''),packet,offset)
-        with fx_monitor_lock:
-            fx_monitor_debug.update(lastAction=action,lastPlugin=plugin_id,lastParameter=param_index)
-            if action==CARLA_OSC_CALLBACK:fx_monitor_debug['callbacks']+=1
-        if action!=CARLA_OSC_CALLBACK:return
+        if address.endswith('/param') and tags==',iif' and len(packet)>=offset+12:
+            plugin_id,param_index,value=struct.unpack_from('>iif',packet,offset)
+            with fx_monitor_lock:fx_monitor_debug.update(parameters=fx_monitor_debug['parameters']+1,lastPlugin=plugin_id,lastParameter=param_index)
+        elif address.endswith('/ctrl/cb') and tags==',iiiiifs' and len(packet)>=offset+24:
+            action,plugin_id,param_index,value2,value3,value=struct.unpack_from('>iiiiif',packet,offset)
+            with fx_monitor_lock:
+                fx_monitor_debug.update(lastAction=action,lastPlugin=plugin_id,lastParameter=param_index)
+                if action==CARLA_OSC_CALLBACK:fx_monitor_debug['callbacks']+=1
+            if action!=CARLA_OSC_CALLBACK:return
+        else:return
         uris=carla_plugin_uris()
         uri=uris[plugin_id] if 0<=plugin_id<len(uris) else ''
         port=FX_OUTPUTS.get(uri,{}).get(param_index)
