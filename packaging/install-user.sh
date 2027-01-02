@@ -56,7 +56,7 @@ sudo apt-get install -y --no-install-recommends \
     pyqt5-dev-tools libmagic-dev liblo-dev libasound2-dev libpulse-dev \
     libx11-dev libxcursor-dev libxext-dev qtbase5-dev libfluidsynth-dev \
     alsa-utils kbd jackd2 jack-example-tools a2jmidid libjack-jackd2-dev liblilv-0-0 lilv-utils lv2-dev \
-    pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez
+    pipewire pipewire-pulse wireplumber pulseaudio-utils libspa-0.2-bluetooth bluez
 
 kxstudio_deb="$install_tmp/kxstudio-repos.deb"
 kxstudio_pool_url='https://ppa.launchpadcontent.net/kxstudio-debian/kxstudio/ubuntu/pool/main/k/kxstudio-repos/kxstudio-repos_11.2.0_all.deb'
@@ -227,6 +227,9 @@ fi
 for name in board.py start.py display.py bluetooth_control.py; do
     sudo install -m 0644 "$repo_dir/src/aif_pedalboard/$name" "$lib_dir/$name"
 done
+sudo install -d -m 0755 /etc/wireplumber/wireplumber.conf.d
+sudo install -m 0644 "$repo_dir/packaging/wireplumber/50-aifpb-bluetooth.conf" \
+    /etc/wireplumber/wireplumber.conf.d/50-aifpb-bluetooth.conf
 sudo install -m 0644 "$repo_dir/packaging/tools/aif-pedalboard-fx" "$lib_dir/fx.py"
 sudo install -m 0644 "$repo_dir/packaging/carla/default-jack2.carxp" "$share_dir/default-jack2.carxp"
 sudo install -m 0644 "$repo_dir/packaging/defaults/presets.json" "$share_dir/presets.json"
