@@ -1174,7 +1174,8 @@ def action(req):
             elif key in blocks:p['enabled'][key]=req['value']
             else:raise ValueError('Unknown operation')
         else:raise ValueError('Unknown operation')
-        scan()
+        fast_select=(op=='select' and bool(catalog) and not req.get('fallback') and ready.exists() and match(read(ready),selected(p)))
+        if not fast_select:scan()
         if req.get('fallback') and op=='select':
             if ready.exists() and not match(read(ready),selected(p)):
                 p.pop('knobs',None)
@@ -1366,7 +1367,7 @@ def state():
         else:load_reasons[k]=preload_reason(pool,selected(v))
     current=read(live) if live.exists() else None
     with fx_monitor_lock:monitor=json.loads(json.dumps(fx_monitor));monitor_debug=json.loads(json.dumps(fx_monitor_debug))
-    return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=load_bank(),live=current,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {},fxMonitor=monitor,fxMonitorEnabled=active_monitor_plugins(current['preset'] if current else None),fxMonitorDebug=monitor_debug)
+    return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=bank,live=current,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {},fxMonitor=monitor,fxMonitorEnabled=active_monitor_plugins(current['preset'] if current else None),fxMonitorDebug=monitor_debug)
 def fx_available():
     helper=entry.with_name('fx.py')
     result=sp.run(['/usr/bin/python3','-I',str(helper),'list-json'],capture_output=True,text=True,timeout=60,check=True)
@@ -2063,6 +2064,7 @@ function fitPresetColumn(){
 }
 if('ResizeObserver' in window){const presetColumnObserver=new ResizeObserver(fitPresetColumn);presetColumnObserver.observe(document.querySelector('#play article'))}
 window.addEventListener('resize',fitPresetColumn);
+let renderedBankKey='';
 function show(d){
  const old=data?.live?.n,scroll=$('bank').scrollTop;
  data=d;let l=d.live;
@@ -2075,11 +2077,19 @@ function show(d){
  $('title').textContent=l?'#'+l.n+'  '+l.preset.name+(JSON.stringify(l.preset)!==JSON.stringify(d.bank[l.n])?' *':''):'Select a preset';
  $('channels').replaceChildren();
  if(l){rack(l.preset,false);channels(l.preset,false)}
- $('count').textContent=Object.keys(d.bank).length; $('bank').replaceChildren();
- for(const [n,p] of Object.entries(d.bank)){
- let b=btn('',()=>post({op:'select',n:+n})),num=document.createElement('b');num.textContent=n.padStart(2,'0');
- b.append(num,el('span',p.name),el('small',modes[p.ch1]+' / '+modes[p.ch2]));if(l?.n===+n)b.className='active';$('bank').append(b)}
- $('bank').scrollTop=scroll;if(old!==l?.n)requestAnimationFrame(focusPreset)
+ $('count').textContent=Object.keys(d.bank).length;
+ const bankKey=JSON.stringify(d.bank),root=$('bank');
+ if(bankKey!==renderedBankKey){
+  root.replaceChildren();
+  for(const [n,p] of Object.entries(d.bank)){
+   const b=btn('',()=>{if(+b.dataset.preset!==data?.live?.n)post({op:'select',n:+b.dataset.preset})}),num=document.createElement('b');
+   b.dataset.preset=n;num.textContent=n.padStart(2,'0');
+   b.append(num,el('span',p.name),el('small',modes[p.ch1]+' / '+modes[p.ch2]));root.append(b)
+  }
+  renderedBankKey=bankKey
+ }
+ for(const b of root.querySelectorAll('button'))b.classList.toggle('active',Number(b.dataset.preset)===l?.n);
+ root.scrollTop=scroll;if(old!==l?.n&&side.classList.contains('open'))requestAnimationFrame(focusPreset)
 }
 function renderFxMonitor(items,activeIds){
  const root=$('fx-monitor');root.replaceChildren();
