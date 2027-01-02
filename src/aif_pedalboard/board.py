@@ -1,11 +1,15 @@
 import select
 import re
 import os,sys,time,json,fcntl,subprocess as sp,socket,tempfile
-import bluetooth_control as bt
 from urllib.parse import unquote,urlsplit
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from threading import Lock,Thread
+import importlib.util
+_bt_spec=importlib.util.spec_from_file_location('aifpb_bluetooth_control',Path(__file__).with_name('bluetooth_control.py'))
+if _bt_spec is None or _bt_spec.loader is None:raise ImportError('AIFPB Bluetooth controls are unavailable')
+bt=importlib.util.module_from_spec(_bt_spec)
+_bt_spec.loader.exec_module(bt)
 os.environ["LC_ALL"]="C"
 home=Path.home()
 cfg=home/'.config/aif-pedalboard/board.json'
