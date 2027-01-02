@@ -1229,6 +1229,15 @@ def carla_plugin_uris():
     try:
         return [plugin.findtext('Info/URI','') for plugin in ET.parse(path).getroot().findall('Plugin')]
     except (OSError,ET.ParseError):return []
+def active_monitor_plugins(p):
+    if not p:return []
+    path=generated if generated.exists() else baseproject
+    try:plugins=ET.parse(path).getroot().findall('Plugin')
+    except (OSError,ET.ParseError):return []
+    configured=slots(p)
+    active={name for key,name in configured.items() if p.get('enabled',{}).get(key)}
+    return [i for i,plugin in enumerate(plugins)
+            if plugin.findtext('Info/URI','') in FX_OUTPUTS and plugin.findtext('Info/Name','') in active]
 def carla_monitor_packet(packet):
     global fx_monitor_revision
     try:
@@ -1339,8 +1348,9 @@ def state():
     for k,v in bank.items():
         if pool and match(pool,selected(v)):loaded.append(int(k))
         else:load_reasons[k]=preload_reason(pool,selected(v))
+    current=read(live) if live.exists() else None
     with fx_monitor_lock:monitor=json.loads(json.dumps(fx_monitor));monitor_debug=json.loads(json.dumps(fx_monitor_debug))
-    return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=load_bank(),live=read(live) if live.exists() else None,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {},fxMonitor=monitor,fxMonitorDebug=monitor_debug)
+    return dict(preload=[int(x) for x in order()],loaded=loaded,loadReasons=load_reasons,project=project_assets(),plugins=read(inventory) if inventory.exists() else {},bank=load_bank(),live=current,pedalPresets=read(pedal_presets_file) if pedal_presets_file.exists() else {},fxMonitor=monitor,fxMonitorEnabled=active_monitor_plugins(current['preset'] if current else None),fxMonitorDebug=monitor_debug)
 def fx_available():
     helper=entry.with_name('fx.py')
     result=sp.run(['/usr/bin/python3','-I',str(helper),'list-json'],capture_output=True,text=True,timeout=60,check=True)
@@ -2040,7 +2050,7 @@ window.addEventListener('resize',fitPresetColumn);
 function show(d){
  const old=data?.live?.n,scroll=$('bank').scrollTop;
  data=d;let l=d.live;
- renderFxMonitor(d.fxMonitor||{});
+ renderFxMonitor(d.fxMonitor||{},d.fxMonitorEnabled||[]);
  $('conn').textContent=l?'● ONLINE':'WAITING';
  $('edit').disabled=!l;
  const hasPresets=Object.keys(d.bank).length>1;$('prev-preset').disabled=$('next-preset').disabled=!hasPresets;
@@ -2055,10 +2065,12 @@ function show(d){
  b.append(num,el('span',p.name),el('small',modes[p.ch1]+' / '+modes[p.ch2]));if(l?.n===+n)b.className='active';$('bank').append(b)}
  $('bank').scrollTop=scroll;if(old!==l?.n)requestAnimationFrame(focusPreset)
 }
-function renderFxMonitor(items){
+function renderFxMonitor(items,activeIds){
  const root=$('fx-monitor');root.replaceChildren();
- if(!Object.keys(items).length){const card=document.createElement('div'),title=document.createElement('b'),value=document.createElement('span');card.className='fx-monitor-card';title.textContent='FX MONITOR';value.textContent='Waiting for Carla tuner / looper data';card.append(title,value);root.append(card)}
- for(const item of Object.values(items)){
+ if(!activeIds.length){root.hidden=true;return}
+ const activeItems=Object.entries(items).filter(([id])=>activeIds.includes(Number(id)));
+ if(!activeItems.length){const card=document.createElement('div'),title=document.createElement('b'),value=document.createElement('span');card.className='fx-monitor-card';title.textContent='FX MONITOR';value.textContent='Waiting for Carla tuner / looper data';card.append(title,value);root.append(card)}
+ for(const [,item] of activeItems){
   const v=item.values||{},card=document.createElement('div');card.className='fx-monitor-card';
   if(item.uri==='http://two-play.com/plugins/toob-tuner'){
    const midi=Number(v.FREQ),title=document.createElement('b'),value=document.createElement('span');title.textContent='TUNER';
