@@ -941,33 +941,49 @@ def switch_pool(p,pool,rows):
     marker=dict(pid=pool['pid'],ids=sorted(active),wet=wet,params=params,volumes=volumes)
     if current==marker:return route(p)
     verify(pool)
+    same_engine=current.get('pid')==pool['pid']
+    previous_ids=set(current.get('ids',[])) if same_engine else {pool[key][0]['id'] for key in types}
+    previous_wet=current.get('wet',{}) if same_engine else {}
+    previous_params=current.get('params',{}) if same_engine else {}
+    previous_volumes=current.get('volumes',{}) if same_engine else {}
+    wet_defaults={str(plugin_id):base for _,(plugin_id,base) in pool['wet'].items()}
+    wet_changes=[]
+    for i,value in wet.items():
+        start=float(previous_wet.get(i,wet_defaults[i]))
+        if not math.isclose(start,value,rel_tol=1e-7,abs_tol=1e-7):wet_changes.append((i,start,value))
+    param_changes=[]
+    for key,(value,integer) in params.items():
+        previous_value=previous_params.get(key)
+        if previous_value is None:param_changes.append((key,value,value,integer,False));continue
+        start=float(previous_value[0])
+        if not math.isclose(start,value,rel_tol=1e-7,abs_tol=1e-7):param_changes.append((key,start,value,integer,not integer))
+    volume_changes=[]
+    for plugin_id,value in volumes.items():
+        previous_value=previous_volumes.get(plugin_id)
+        if previous_value is None:volume_changes.append((plugin_id,value,value,False));continue
+        start=float(previous_value)
+        if not math.isclose(start,value,rel_tol=1e-7,abs_tol=1e-7):volume_changes.append((plugin_id,start,value,True))
+    continuous_changes=bool(wet_changes or any(ramp for _,_,_,_,ramp in param_changes) or any(ramp for _,_,_,ramp in volume_changes))
+    steps=20 if continuous_changes else (1 if param_changes or volume_changes else 0)
     try:
       with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as control:
         for key in types:
             for row in pool[key]:
-                if row['id'] not in active:osc(row['id'],0,sock=control)
-        for i in active:osc(i,1,sock=control)
-        previous=current.get('wet',{}) if current.get('pid')==pool['pid'] else {}
-        wet_defaults={str(plugin_id):base for _,(plugin_id,base) in pool['wet'].items()}
-        starts={i:float(previous.get(i,wet_defaults[i])) for i in wet}
-        prior_params=current.get('params',{}) if current.get('pid')==pool['pid'] else {}
-        prior_volumes=current.get('volumes',{}) if current.get('pid')==pool['pid'] else {}
-        steps=20
+                if row['id'] in previous_ids and row['id'] not in active:osc(row['id'],0,sock=control)
+        for i in active-previous_ids:osc(i,1,sock=control)
         for step in range(1,steps+1):
             ratio=step/steps
-            for i,v in wet.items():
-                start=starts[i]
-                osc(int(i),start+(v-start)*ratio,'set_drywet','f',control)
-            for target_key,(value,integer) in params.items():
-                start=float(prior_params.get(target_key,[value,integer])[0])
-                if integer and step<steps:continue
-                target=value if integer else start+(value-start)*ratio
+            for i,start,value in wet_changes:
+                osc(int(i),start+(value-start)*ratio,'set_drywet','f',control)
+            for target_key,start,value,integer,ramp in param_changes:
+                if integer or not ramp:target=value
+                else:target=start+(value-start)*ratio
                 plugin_id,parameter_id=map(int,target_key.split(':'))
                 osc_parameter(plugin_id,parameter_id,target,control)
-            for plugin_id,value in volumes.items():
-                start=float(prior_volumes.get(plugin_id,value))
-                osc(int(plugin_id),start+(value-start)*ratio,'set_volume','f',control)
-            time.sleep(.005)
+            for plugin_id,start,value,ramp in volume_changes:
+                target=start+(value-start)*ratio if ramp else value
+                osc(int(plugin_id),target,'set_volume','f',control)
+            if step<steps:time.sleep(.005)
         set_loop_dsp(p)
         change(old,new)
         save(prev,marker)
