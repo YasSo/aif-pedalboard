@@ -929,6 +929,26 @@ def verify(pool):
         except FileNotFoundError:pass
     if not any(x[1].endswith(':58E0') and 'socket:['+x[9]+']' in fds for x in (line.split() for line in Path('/proc/net/udp').read_text().splitlines()[1:])):
         raise RuntimeError('Cannot verify Carla OSC UDP port 22752')
+def generated_assets_match(sel,pool):
+    rows=match(pool,sel)
+    if not rows or not generated.exists():return False
+    try:plugins=ET.parse(generated).getroot().findall('Plugin')
+    except (OSError,ET.ParseError):return False
+    for key in types:
+        expected=sel.get(key,'')
+        if not expected:continue
+        index=rows[key]['id']
+        if not 0<=index<len(plugins):return False
+        custom=next((item for item in plugins[index].findall('Data/CustomData')
+                     if item.findtext('Key','')==tags[key]),None)
+        if custom is None:return False
+        value=custom.findtext('Value','')
+        if not value:return False
+        target=Path(value).expanduser() if Path(value).is_absolute() else dirs[key]/value
+        try:
+            if target.resolve(strict=True)!=Path(expected).expanduser().resolve(strict=True):return False
+        except (OSError,RuntimeError):return False
+    return True
 def switch_pool(p,pool,rows):
     choose(pool,rows)
     old=graph()
@@ -1115,7 +1135,8 @@ def supervise():
 def ensure_files(p,force=False):
     oldpid=read(ready)["pid"] if ready.exists() else None
     sel=selected(p)
-    if not force and ready.exists() and match(read(ready),sel):return
+    pool=read(ready) if ready.exists() else None
+    if not force and pool and match(pool,sel) and generated_assets_match(sel,pool):return
     generate(sel)
     live.unlink(missing_ok=True)
     save(wanted,sel)
