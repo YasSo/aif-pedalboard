@@ -256,7 +256,7 @@
    <CustomData>
     <Type>http://lv2plug.in/ns/ext/atom#Path</Type>
     <Key>http://two-play.com/plugins/toob-nam#modelFile</Key>
-    <Value>1960 Fender Tweed Deluxe 5E3 - Crunch.nam</Value>
+    <Value></Value>
    </CustomData>
 
    <CustomData>
@@ -347,7 +347,7 @@
    <CustomData>
     <Type>http://lv2plug.in/ns/ext/atom#Path</Type>
     <Key>http://two-play.com/plugins/toob-impulse#impulseFile</Key>
-    <Value>Genesis 6 Studio Live Room.wav</Value>
+    <Value></Value>
    </CustomData>
   </Data>
  </Plugin>

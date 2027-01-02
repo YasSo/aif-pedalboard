@@ -582,7 +582,7 @@ def files(allow_factory=()):
     for key,folder in dirs.items():
         suffix='.nam' if key=='model' else '.wav'
         roots=[folder,home/'Carla'/('Models' if key=='model' else 'IR'),asset_dirs[key]]
-        if key=='revIR':roots=[folder,home/'Carla/ReverbIR',asset_dirs[key],Path('/usr/lib/lv2/ToobAmp.lv2/impulseFiles/reverb')]
+        if key=='revIR':roots=[asset_dirs[key],home/'Carla/ReverbIR',folder,Path('/usr/lib/lv2/ToobAmp.lv2/impulseFiles/reverb')]
         if key=='ir':roots.append(Path('/usr/lib/lv2/ToobAmp.lv2/impulseFiles/CabIR'))
         choices={}
         if key=='model':roots=[roots[2],roots[1],roots[0]]
@@ -1706,7 +1706,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <dialog id="pedal"><header><span id="pedaltitle"></span><div class="bar"><button id="pedal-back">Back</button><button id="pedal-save" class="go">Save and apply</button><button id="pedal-done">Done</button></div></header><small id="pedalhelp"></small><div id="controls"></div></dialog>
 <script>
 const $=id=>document.getElementById(id), names={wah:'FX1',loop1:'Loop1 CH3',loop2:'Loop2 CH4',nam:'NAM',cab:'FX2',reverb:'FX3'},colors={wah:'#e2baff',loop1:'#ffbd7e',loop2:'#ffbd7e',nam:'#79e5c2',cab:'#98c6ff',reverb:'#a7b4ff'};
-let data,draft,snapshot,busy=false,tick=0,events,loopPreviewTimer,loopPreviewQueue=Promise.resolve(),pedalPreviewTimer,pedalPreviewQueue=Promise.resolve(),pedalPreviewOriginal=new Map(),pedalPreviewPending=new Map(),boardPreviewTimer,boardPreviewQueue=Promise.resolve(),boardPreviewPending=null,boardPreviewTouched=false,compareBypassKey=null,editorBaseline='',lastCopySource='',standalonePedal=false;
+let data,draft,snapshot,busy=false,tick=0,events,loopPreviewTimer,loopPreviewQueue=Promise.resolve(),pedalPreviewTimer,pedalPreviewQueue=Promise.resolve(),pedalPreviewOriginal=new Map(),pedalPreviewPending=new Map(),boardPreviewTimer,boardPreviewQueue=Promise.resolve(),boardPreviewPending=null,boardPreviewTouched=false,compareBypassKey=null,editorBaseline='',lastCopySource='',standalonePedal=false,pedalOpenToken=0;
 function press(b,fn){
  b.onpointerdown=e=>{if(e.isPrimary&&!e.button&&!b.disabled)fn()};
  b.onclick=e=>{if(!e.detail)fn()}
@@ -1721,15 +1721,28 @@ function standaloneDraft(){
  draft.fx??={wah:'ZynAlienWah',reverb:'TooB Convolution Reverb (Stereo)'};draft.fx.cab??='TooB Cab IR';
  return true
 }
-async function beginStandalonePedal(){try{await loadAssets()}catch{alert('Could not load the file list');return false}return standaloneDraft()}
+function defaultAssetLabel(key){
+ const item=data?.project?.[key];
+ return key==='revIR'||!item||String(item.label||'').startsWith('Missing:')?'Not selected':item.label
+}
+function assetEntries(key,current=''){
+ const entries=Object.entries(assets?.[key]||{}).sort((a,b)=>a[1].localeCompare(b[1]));
+ if(key!=='revIR')return entries;
+ const grouped=new Map();
+ for(const entry of entries){
+  const basename=entry[1].split('/').pop().toLocaleLowerCase(),previous=grouped.get(basename);
+  if(!previous||entry[0]===current)grouped.set(basename,entry)
+ }
+ return [...grouped.values()].sort((a,b)=>a[1].localeCompare(b[1]))
+}
 function pedalPicker(key){
  if(!standalonePedal)return $(key).cloneNode(true);
  const select=document.createElement('select');let current='';
  if(['model','ir','revIR'].includes(key)){
   current=draft[key]||(key==='model'?data.project?.model?.path:'')||'';
-  if(key!=='model')select.add(new Option(data.project?.[key]?.label||'Not selected',''));
-  for(const [path,label] of Object.entries(assets[key]||{}).sort((a,b)=>a[1].localeCompare(b[1])))select.add(new Option(label,path));
-  if(current&&!assets[key]?.[current])select.add(new Option('Missing: '+current,current));
+  if(key!=='model')select.add(new Option(defaultAssetLabel(key),''));
+  for(const [path,label] of assetEntries(key,current))select.add(new Option(label,path));
+  if(current&&!assets?.[key]?.[current])select.add(new Option('Missing: '+current,current));
  }else{
   const slot={fx1:'wah',fx2:'cab',fx3:'reverb'}[key];current=draft.fx[slot]||'';
   const choices={...data.plugins};if(key==='fx2')choices['TooB Cab IR']=[['In'],['Out']];
@@ -1864,7 +1877,7 @@ function openPedal(k){
  body.append('Reverb IR',ir)
  }
  const val=draft.knobs?.[name]||{};
- const fields=assets.controls[name]||{};
+ const fields=assets?.controls?.[name]||{};
  for(const [id,[label,base,min,max,integer]] of Object.entries(fields)){
  const row=document.createElement('div');row.className='param';
  const text=el('span',label),current=val[id]??base;
@@ -1957,7 +1970,23 @@ function rack(p,editing){
  if(editing)b.onclick=()=>{p.enabled[k]=!on;rack(p,true);scheduleBoardPreview()};
  else press(b,()=>switcher(k,!on));
  box.append(b);
- const gear=btn('⚙︎',async()=>{if(!editing){standalonePedal=true;if(!(await beginStandalonePedal())){standalonePedal=false;return}}else standalonePedal=false;openPedal(k)});
+ const gear=btn('⚙︎',()=>{
+  if(editing){standalonePedal=false;openPedal(k);return}
+  standalonePedal=true;
+  if(!standaloneDraft()){standalonePedal=false;return}
+  if(k==='loop1'||k==='loop2'){openPedal(k);return}
+  const modal=$('pedal'),body=$('controls'),token=++pedalOpenToken;
+  $('pedaltitle').textContent=names[k]+' / '+pedalName(k);
+  $('pedal-back').hidden=false;$('pedal-save').hidden=false;$('pedal-done').hidden=true;
+  $('pedalhelp').textContent='Loading pedal settings…';modal.style.setProperty('--accent',colors[k]);
+  body.replaceChildren(el('small','Loading pedal settings…'));
+  if(!modal.open)modal.showModal();
+  setTimeout(()=>loadAssets().then(()=>{
+   if(token===pedalOpenToken&&modal.open&&standalonePedal)openPedal(k)
+  }).catch(error=>{
+   if(token===pedalOpenToken&&modal.open){$('pedalhelp').textContent='Could not load pedal settings.';body.replaceChildren(el('small',error.message))}
+  }),0)
+ });
  gear.setAttribute('aria-label',names[k]+' settings');gear.className='settings';box.append(gear)
  if(editing&&i<5){
  const ar=el('div','');ar.className='ar';
@@ -2379,8 +2408,8 @@ function loadDraft(n,item,showEditor=true){
  $('num').value=n;$('name').value=draft.name;channels(draft,true);
  for(const key of ['model','ir','revIR']){
  const sel=$(key),base=data.project?.[key];sel.replaceChildren();
- if(!draft[key])sel.add(new Option(base?.label||'Not selected',''));
- for(const [path,name] of Object.entries(assets[key]).sort((a,b)=>a[1].localeCompare(b[1])))if(draft[key]||base?.path!==path)sel.add(new Option(name,path));
+ if(!draft[key])sel.add(new Option(defaultAssetLabel(key),''));
+ for(const [path,name] of assetEntries(key,draft[key]))if(draft[key]||base?.path!==path)sel.add(new Option(name,path));
  if(draft[key]&&!assets[key][draft[key]])sel.add(new Option('Missing: '+draft[key],draft[key]));
  sel.value=draft[key]||'';sel.onchange=()=>{draft[key]=sel.value;rack(draft,true);if(key==='model'||key==='ir')scheduleBoardPreview()};
  }
