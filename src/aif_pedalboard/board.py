@@ -547,6 +547,7 @@ def preview_loops(values):
         raise ValueError('Invalid loop preview')
     with (runtime/'aif-pedalboard-loop.lock').open('a') as f:
         fcntl.flock(f,fcntl.LOCK_EX)
+        scan()
         current=read(live)['preset']
         p=dict(current)
         p['loops']={k:dict(v) for k,v in current.get('loops',{}).items()}
