@@ -1551,7 +1551,7 @@ button.active[data-mode=fx]{background:#65e4a3;color:#082319}
 button.active[data-mode=thru]{background:#78bdff;color:#071e35}
 button.active[data-mode=mute]{background:#ff8186;color:#350a10}
 @media(max-width:380px){:is(#channels,#edchannels) .row{font-size:12px}}
-dialog{background:#161e25;border:1px solid #43515f;border-top:4px solid var(--accent);color:white;border-radius:15px;width:min(660px,96vw);padding:14px;max-height:94dvh}dialog::backdrop{background:#000b}dialog header{position:sticky;top:-14px;background:#161e25;z-index:2;padding:6px 0;color:var(--accent);letter-spacing:0}dialog header span{max-width:72%}.param{display:grid;grid-template-columns:1fr 1fr 98px 44px;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #354452;font-size:14px}.param input{min-width:0;width:100%;padding:3px;accent-color:var(--accent)}.param span{overflow-wrap:anywhere}.pedal .settings{margin-top:5px;border:0;background:#182129;color:#b7cadb;min-height:36px;font-size:13px}@media(max-width:550px){.param{grid-template-columns:1fr 90px 44px}.param span{grid-column:1/-1}}
+dialog{background:#161e25;border:1px solid #43515f;border-top:4px solid var(--accent);color:white;border-radius:15px;width:min(660px,96vw);padding:14px;max-height:94dvh}dialog::backdrop{background:#000b}dialog header{position:sticky;top:-14px;background:#161e25;z-index:2;padding:6px 0;color:var(--accent);letter-spacing:0}dialog header span{max-width:72%}dialog header .bar{flex-wrap:nowrap}.editor-heading{justify-content:flex-end;margin:0 0 8px}.editor-heading h1{margin-right:auto}.param{display:grid;grid-template-columns:1fr 1fr 98px 44px;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #354452;font-size:14px}.param input{min-width:0;width:100%;padding:3px;accent-color:var(--accent)}.param span{overflow-wrap:anywhere}.pedal .settings{margin-top:5px;border:0;background:#182129;color:#b7cadb;min-height:36px;font-size:13px}@media(max-width:550px){.param{grid-template-columns:1fr 90px 44px}.param span{grid-column:1/-1}.editor-heading{gap:5px}.editor-heading button{padding:7px}}
 .param.toggle-param{grid-template-columns:minmax(0,1fr) 44px 44px}.param.toggle-param input{width:22px;height:22px;justify-self:center}
 .param.disabled-param>span,.param.disabled-param>small{color:#707985}.param.disabled-param input{opacity:.28;filter:grayscale(1)}.param.disabled-param{color:#707985}
 .pedal-preset-manager{display:grid;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid #354452}.pedal-preset-row{display:flex;align-items:center;gap:7px;min-width:0}.pedal-preset-row select,.pedal-preset-row input{flex:1;min-width:0}.pedal-preset-row button{min-height:38px;padding:5px 10px;white-space:nowrap}.pedal-preset-note{color:#ffca81;min-height:0}
@@ -1566,7 +1566,7 @@ body{background:#101216;max-width:1460px;padding:0 clamp(10px,2vw,32px) 16px;col
 #hint{position:fixed;z-index:9;top:6px;left:50%;transform:translateX(-50%);background:#493319;padding:10px;border-radius:8px;pointer-events:none}#hint:empty{display:none}
 #play{display:grid;grid-template-columns:minmax(0,1fr) clamp(204px,22vw,290px);gap:22px}
 .top{min-height:74px;flex-wrap:nowrap}.top h1{flex:1;font-size:24px}.top button{font-size:13px;white-space:nowrap}
-.preset-nav,.preset-nav #step10{display:flex;align-items:center;gap:4px}.preset-nav #step10[hidden]{display:none}.preset-nav button{min-width:38px;padding:5px;font-size:21px;line-height:1}
+.preset-nav,.preset-nav #step10,.preset-nav #step10-right{display:flex;align-items:center;gap:4px}.preset-nav #step10[hidden],.preset-nav #step10-right[hidden]{display:none}.preset-nav button{min-width:38px;padding:5px;font-size:21px;line-height:1}
 .menudlg{width:min(360px,92vw)}.menudlg>button{width:100%;text-align:left}.menu-option{margin-top:10px;padding:8px 4px}.menu-option input{min-height:22px;width:22px;accent-color:var(--green)}
 .channel-map-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.channel-map-grid h3{margin:8px 0}.channel-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #354452}.channel-row select{min-width:100px}
 .midi-channel-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.midi-channel-grid label{justify-content:flex-start;padding:8px;background:#202830;border-radius:8px}.midi-channel-grid input{accent-color:var(--green)}
@@ -1646,12 +1646,12 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <header class="mast"><button id="menu-open" aria-label="Open menu" title="Menu">☰</button><strong>AIF Pedalboard</strong><span id="conn">CONNECTING</span></header>
 <div id="hint" role="status"></div>
 <main id="play">
-<article><div class="bar top"><h1 id="title">—</h1><div class="preset-nav"><button id="prev-preset" title="Previous preset">‹</button><button id="next-preset" title="Next preset">›</button><span id="step10" hidden><button id="prev10" title="Back ten presets">«</button><button id="next10" title="Forward ten presets">»</button></span></div><button id="edit" aria-label="Edit or duplicate" title="Edit or duplicate">⚙︎</button><button id="openbank">☰ Presets</button></div><div id="fx-monitor" class="fx-monitor" aria-live="polite" hidden></div>
+<article><div class="bar top"><h1 id="title">—</h1><button id="save-live" class="go" title="Save current preset" hidden>Save</button><div class="preset-nav"><span id="step10" hidden><button id="prev10" title="Back ten presets">≪</button></span><button id="prev-preset" title="Previous preset">‹</button><button id="next-preset" title="Next preset">›</button><span id="step10-right" hidden><button id="next10" title="Forward ten presets">≫</button></span></div><button id="edit" aria-label="Edit or duplicate" title="Edit or duplicate">⚙︎</button><button id="openbank">☰ Presets</button></div><div id="fx-monitor" class="fx-monitor" aria-live="polite" hidden></div>
 <div class="stage"><div class="bar" id="channels"></div><div id="rack"></div><div class="foot"><b>OUT 1 / 2</b><small><span class="mono">MONO</span><span class="stereo">STEREO</span><span class="bypass">BYPASS</span><u>⊥ MUTE</u></small></div></div>
 <small>Loop mix and phase changes can be auditioned in the editor. Save and apply stores them in the preset.</small></article>
 <aside><header>PRESETS <span id="count"></span><button id="closebank">Close</button></header><button id="manage">Preload presets</button><div id="bank"></div></aside></main>
 <section id="editor" hidden>
-<h1>Edit preset</h1><label>Copy from<select id="original"></select></label>
+<div class="bar editor-heading"><h1>Edit preset</h1><button id="cancel-top">Back</button><button id="save-top" class="go">Save and apply</button></div><label>Copy from<select id="original"></select></label>
 <div class="bar"><label>Preset #<input id="num" type=number min=1 max=128></label><input id="name" maxlength=48 aria-label="Preset name"></div>
 
 <small>Setting both inputs to EFFECT mixes them into the same effect chain.</small>
@@ -1696,10 +1696,10 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <div class="display-size-row"><label>Rows<input id="display-rows" type="number" min="10" max="100" value="30"></label><label>Columns<input id="display-cols" type="number" min="40" max="256" value="100"></label></div>
 <small>Auto uses the terminal size reported by the console. Custom size is applied when the TUI service starts. Saving settings does not restart the system display service.</small>
 <div class="bar"><button id="save-display-settings" class="go">Save display settings</button></div><div id="display-msg" role="status"></div></dialog>
-<dialog id="pedal"><header><span id="pedaltitle"></span><button class="go" onclick="document.getElementById('pedal').close()">Done</button></header><small id="pedalhelp"></small><div id="controls"></div></dialog>
+<dialog id="pedal"><header><span id="pedaltitle"></span><div class="bar"><button id="pedal-back">Back</button><button id="pedal-save" class="go">Save and apply</button><button id="pedal-done">Done</button></div></header><small id="pedalhelp"></small><div id="controls"></div></dialog>
 <script>
 const $=id=>document.getElementById(id), names={wah:'FX1',loop1:'Loop1 CH3',loop2:'Loop2 CH4',nam:'NAM',cab:'FX2',reverb:'FX3'},colors={wah:'#e2baff',loop1:'#ffbd7e',loop2:'#ffbd7e',nam:'#79e5c2',cab:'#98c6ff',reverb:'#a7b4ff'};
-let data,draft,snapshot,busy=false,tick=0,events,loopPreviewTimer,loopPreviewQueue=Promise.resolve(),pedalPreviewTimer,pedalPreviewQueue=Promise.resolve(),pedalPreviewOriginal=new Map(),pedalPreviewPending=new Map(),boardPreviewTimer,boardPreviewQueue=Promise.resolve(),boardPreviewPending=null,boardPreviewTouched=false,compareBypassKey=null,editorBaseline='',lastCopySource='',liveSourceDirty=false;
+let data,draft,snapshot,busy=false,tick=0,events,loopPreviewTimer,loopPreviewQueue=Promise.resolve(),pedalPreviewTimer,pedalPreviewQueue=Promise.resolve(),pedalPreviewOriginal=new Map(),pedalPreviewPending=new Map(),boardPreviewTimer,boardPreviewQueue=Promise.resolve(),boardPreviewPending=null,boardPreviewTouched=false,compareBypassKey=null,editorBaseline='',lastCopySource='',liveSourceDirty=false,standalonePedal=false;
 function press(b,fn){
  b.onpointerdown=e=>{if(e.isPrimary&&!e.button&&!b.disabled)fn()};
  b.onclick=e=>{if(!e.detail)fn()}
@@ -1776,6 +1776,7 @@ function pedalPresetManager(k,name,fields){
 }
 function openPedal(k){
  const modal=$('pedal'),body=$('controls'),name=pedalName(k);
+ $('pedal-back').hidden=!standalonePedal;$('pedal-save').hidden=!standalonePedal;$('pedal-done').hidden=standalonePedal;
  $('pedaltitle').textContent=names[k]+' / '+name;
  $('pedalhelp').textContent=(k==='loop1'||k==='loop2')?'Changes are auditioned immediately. Back discards them; Save and apply stores them in the preset.':'Changes preview immediately when the pedal is available in the current preview pool. Use Bypass for comparison to A/B the sound. Back restores the previous sound.';
  modal.style.setProperty('--accent',colors[k]);body.replaceChildren();
@@ -1926,7 +1927,7 @@ function rack(p,editing){
  if(editing)b.onclick=()=>{p.enabled[k]=!on;rack(p,true);scheduleBoardPreview()};
  else press(b,()=>switcher(k,!on));
  box.append(b);
- const gear=btn('⚙︎',async()=>{if(!editing && !(await beginEdit()))return;openPedal(k)});
+ const gear=btn('⚙︎',async()=>{if(!editing){standalonePedal=true;if(!(await beginEdit(false))){standalonePedal=false;return}}else standalonePedal=false;openPedal(k)});
  gear.setAttribute('aria-label',names[k]+' settings');gear.className='settings';box.append(gear)
  if(editing&&i<5){
  const ar=el('div','');ar.className='ar';
@@ -2093,8 +2094,9 @@ function show(d){
  $('edit').disabled=!l;
  const hasPresets=Object.keys(d.bank).length>1;$('prev-preset').disabled=$('next-preset').disabled=!hasPresets;
  $('prev10').disabled=$('next10').disabled=!hasPresets;
+ const changed=!!l&&JSON.stringify(l.preset)!==JSON.stringify(d.bank[l.n]);$('save-live').hidden=!changed;
  $('rack').replaceChildren();
- $('title').textContent=l?'#'+l.n+'  '+l.preset.name+(JSON.stringify(l.preset)!==JSON.stringify(d.bank[l.n])?' *':''):'Select a preset';
+ $('title').textContent=l?'#'+l.n+'  '+l.preset.name+(changed?' *':''):'Select a preset';
  $('channels').replaceChildren();
  if(l){rack(l.preset,false);channels(l.preset,false)}
  $('count').textContent=Object.keys(d.bank).length;
@@ -2141,7 +2143,7 @@ function stepPreset(delta){
  const n=nums[(i+delta%nums.length+nums.length)%nums.length];if(n!==data.live.n)post({op:'select',n})
 }
 function showTenSteps(value){
- $('show-ten-steps').checked=value;$('step10').hidden=!value;
+ $('show-ten-steps').checked=value;$('step10').hidden=$('step10-right').hidden=!value;
  try{localStorage.setItem('aifpb-show-ten-steps',value?'1':'0')}catch{}
 }
 let tenSteps=false;try{tenSteps=localStorage.getItem('aifpb-show-ten-steps')==='1'}catch{}
@@ -2267,6 +2269,7 @@ async function saveDisplaySettings(){
 $('display-size-mode').onchange=syncDisplaySize;
 $('display-close').onclick=()=>$('displaydlg').close();$('save-display-settings').onclick=saveDisplaySettings;
 function switcher(key,value){post({op:'switch',n:data.live.n,stamp:data.live.stamp,key,value})}
+$('save-live').onclick=()=>{const n=data?.live?.n;if(n)post({op:'save',n,before:data.bank[n],preset:data.live.preset})};
 async function refresh(){
  const t=++tick;
  try{const r=await fetch('/status');const d=await r.json();if(t===tick&&!busy)show(d)}
@@ -2274,15 +2277,15 @@ async function refresh(){
 }
 let queuedPreset=null;
 async function post(x){
- if(busy){if(x.op==='select')queuedPreset=x;return}
+ if(busy){if(x.op==='select')queuedPreset=x;return false}
  busy=true;++tick;$('hint').textContent='';const applyingTimer=setTimeout(()=>{if(busy)$('hint').textContent='Applying…'},140);
  try{
  if(x.op==='save'){await flushPedalPreview();await flushBoardPreview()}
  const r=await fetch('/apply',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify(x)});
  const d=await r.json();if(!r.ok)throw Error(d.error||'Communication error');
  if(x.op==='save'){pedalPreviewOriginal.clear();boardPreviewTouched=false}
- show(d);$('hint').textContent='';if(x.op==='save')back();if(x.op==='select')side.classList.remove('open')
- }catch(e){$('hint').textContent=e.message}
+ show(d);$('hint').textContent='';if(x.op==='save')back();if(x.op==='select')side.classList.remove('open');return true
+ }catch(e){$('hint').textContent=e.message;return false}
  finally{clearTimeout(applyingTimer);busy=false;const pending=queuedPreset;queuedPreset=null;if(pending)post(pending);else refresh()}
 }
 $('edit').onclick=beginEdit;
@@ -2319,7 +2322,7 @@ $('register-fx').onclick=async()=>{
   $('addmsg').textContent='Added '+d.added.name+'. Carla has restarted.';await loadFxChoices();refresh();
  }catch(e){$('addmsg').textContent=e.message;$('register-fx').disabled=false}
 };
-async function beginEdit(){
+async function beginEdit(showEditor=true){
  try{await loadAssets()}catch{alert('Could not load the file list');return}
  if(!data?.live)return;
  snapshot=data.bank;draft=null;editorBaseline='';liveSourceDirty=false;$('num').value=String(data.live.n);
@@ -2334,13 +2337,13 @@ async function beginEdit(){
   if(editorDirty()&&!confirm('Discard unsaved changes and load the selected preset?')){original.value=lastCopySource;return}
   compareBypassKey=null;restoreBoardPreview();restorePedalPreview();
   const target=$('num').value||String(data.live.n),sourcePreset=source===String(data.live.n)?data.live.preset:snapshot[source];
-  loadDraft(target,sourcePreset);liveSourceDirty=source===String(data.live.n)&&JSON.stringify(sourcePreset)!==JSON.stringify(snapshot[source]);lastCopySource=source
+  loadDraft(target,sourcePreset,showEditor);liveSourceDirty=source===String(data.live.n)&&JSON.stringify(sourcePreset)!==JSON.stringify(snapshot[source]);lastCopySource=source
  };
  original.onchange();return true
 }
 function editorFingerprint(){return JSON.stringify({preset:{...draft,name:$('name').value},target:$('num').value})}
 function editorDirty(){return !!draft&&(liveSourceDirty||editorFingerprint()!==editorBaseline)}
-function loadDraft(n,item){
+function loadDraft(n,item,showEditor=true){
  draft=JSON.parse(JSON.stringify(item));
  $('num').value=n;$('name').value=draft.name;channels(draft,true);
  for(const key of ['model','ir','revIR']){
@@ -2360,9 +2363,9 @@ function loadDraft(n,item){
  if(!Object.prototype.hasOwnProperty.call(choices,draft.fx[key]))sel.add(new Option('Not loaded · '+draft.fx[key],draft.fx[key]));
  sel.value=draft.fx[key];sel.onchange=()=>{draft.fx[key]=sel.value;rack(draft,true);scheduleBoardPreview()}
  }
- $('play').hidden=true;$('editor').hidden=false;rack(draft,true);editorBaseline=editorFingerprint();scheduleBoardPreview()
+ $('play').hidden=showEditor;$('editor').hidden=!showEditor;rack(draft,true);editorBaseline=editorFingerprint();if(showEditor)scheduleBoardPreview()
 }
- $('pedal').onclose=()=>{const restore=compareBypassKey!==null;compareBypassKey=null;if(restore)scheduleBoardPreview();rack(draft,true)};
+ $('pedal').onclose=()=>{const restore=compareBypassKey!==null;compareBypassKey=null;if(restore)scheduleBoardPreview();const editing=!$('editor').hidden;const p=editing?draft:data?.live?.preset;if(p)rack(p,editing)};
 function queuePedalPreview(item){
  pedalPreviewQueue=pedalPreviewQueue.catch(()=>{}).then(async()=>{
   await flushBoardPreview();
@@ -2440,15 +2443,21 @@ function restoreLoopPreview(){
   const d=await r.json();if(!r.ok)throw Error(d.error||'Communication error');
  }).catch(e=>{$('hint').textContent='Could not restore loop preview: '+e.message});
 }
-function back(){compareBypassKey=null;restoreLoopPreview();restoreBoardPreview();restorePedalPreview();schedule();$('play').hidden=false;$('editor').hidden=true}
-$('cancel').onclick=back;
-$('save').onclick=()=>{
- const n=+$('num').value;
- if(!Number.isInteger(n)||n<1||n>128||!$('name').value.trim())return alert('Preset number must be 1–128 and a name is required');
- if(snapshot[n]&&!confirm('#'+n+' '+snapshot[n].name+'  will be overwritten. Apply this preset?'))return;
- Object.assign(draft,{name:$('name').value.trim(),model:$('model').value,ir:$('ir').value,revIR:$('revIR').value});
- post({op:'save',n,before:snapshot[n]||null,preset:draft})
+function back(){compareBypassKey=null;restoreLoopPreview();restoreBoardPreview();restorePedalPreview();standalonePedal=false;draft=null;schedule();$('play').hidden=false;$('editor').hidden=true}
+function saveDraft(direct=false){
+ const n=direct?Number(data?.live?.n):+$('num').value;
+ if(!draft||!Number.isInteger(n)||n<1||n>128||(!direct&&!$('name').value.trim()))return alert('Preset number must be 1–128 and a name is required');
+ if(!direct&&snapshot[n]&&!confirm('#'+n+' '+snapshot[n].name+'  will be overwritten. Apply this preset?'))return;
+ if(!direct)draft.name=$('name').value.trim();
+ Object.assign(draft,{model:$('model').value,ir:$('ir').value,revIR:$('revIR').value});
+ return post({op:'save',n,before:snapshot[n]||null,preset:draft});
 }
+$('cancel').onclick=$('cancel-top').onclick=back;
+$('save').onclick=$('save-top').onclick=()=>saveDraft(false);
+$('pedal-done').onclick=()=>$('pedal').close();
+$('pedal-back').onclick=()=>{back();$('pedal').close()};
+$('pedal-save').onclick=async()=>{if(await saveDraft(true))$('pedal').close()};
+$('pedal').addEventListener('cancel',e=>{if(standalonePedal){e.preventDefault();back();$('pedal').close()}});
 function start(){events?.close();if(document.hidden)return;events=new EventSource('/events');events.onmessage=refresh;events.onerror=()=>{$('conn').textContent='Reconnecting'};loadAssets().catch(()=>{});refresh()}
 window.onpageshow=start;window.onpagehide=()=>events?.close();document.onvisibilitychange=start;
 </script></html>
