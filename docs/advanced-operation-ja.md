@@ -30,7 +30,7 @@ AIFPBのJACKサービスがCarla、MIDI、Bluetooth用サービスを起動し�
 
 ## Bluetooth Audio用にスマートフォンをペアリングする
 
-Web UIのメニューから **Bluetooth Audio** を開きます。スマートフォンをBluetoothの検索またはペアリング画面にしてから、AIFPB側でスキャンし、対象端末の **Pair** を選びます。ペアリング後は同じ一覧から **Connect** または **Disconnect** を実行できます。**Forget** は保存済みのペアリングを解除します。
+Web UIのメニューから **Bluetooth Audio** を開きます。スマートフォン側からペアリングする場合は **Make AIFPB discoverable and pairable for 3 minutes** をオンにし、ダイアログに表示されたAIFPBの端末名をスマートフォンで選びます。スマートフォンをBluetoothの検索またはペアリング画面にしてから、AIFPB側でスキャンし、対象端末の **Pair** を選ぶ方法もあります。ペアリング後は同じ一覧から **Connect** または **Disconnect** を実行できます。**Forget** は保存済みのペアリングを解除します。
 
 Web UIはペアリングとBluetooth接続を管理します。音声のルーティングは既存のAIFPB Bluetooth Audioサービスが行います。スマートフォンが接続しても音がAIFPBの出力へ届かない場合は、`systemctl --user status aif-pedalboard-bt.service` を確認してください。
 

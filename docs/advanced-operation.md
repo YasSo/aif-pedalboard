@@ -30,7 +30,7 @@ The AIFPB JACK service starts the Carla, MIDI, and Bluetooth services. Check the
 
 ## Pair a phone for Bluetooth audio
 
-Open the Web UI menu and choose **Bluetooth Audio**. Put the phone in its Bluetooth discovery or pairing screen, scan from AIFPB, and choose **Pair**. After pairing, use **Connect** or **Disconnect** in the same list. **Forget** removes the saved pairing.
+Open the Web UI menu and choose **Bluetooth Audio**. To pair from the phone, turn on **Make AIFPB discoverable and pairable for 3 minutes**, then select the AIFPB device name shown in the dialog on the phone. You can also put the phone in its Bluetooth discovery or pairing screen, scan from AIFPB, and choose **Pair**. After pairing, use **Connect** or **Disconnect** in the same list. **Forget** removes the saved pairing.
 
 The Web UI manages pairing and the Bluetooth connection. Audio routing continues to use the AIFPB Bluetooth audio service. Check `systemctl --user status aif-pedalboard-bt.service` if the phone connects but its audio does not reach the AIFPB output.
 

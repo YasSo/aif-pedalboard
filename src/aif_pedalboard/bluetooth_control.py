@@ -1,18 +1,18 @@
 """Bluetooth pairing controls for the AIFPB Web UI."""
 
 import re
+import sys
 import subprocess as sp
 import time
+from threading import Timer
 
 
 ADDRESS = re.compile(r"^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}$")
+_pairing_timer = None
 
 
-def _run(args, timeout=8, agent=False):
-    command = ["bluetoothctl"]
-    if agent:
-        command.extend(("--agent", "NoInputNoOutput"))
-    command.extend(args)
+def _run(args, timeout=8):
+    command = ["bluetoothctl", *args]
     try:
         result = sp.run(command, stdout=sp.PIPE, stderr=sp.STDOUT,
                         text=True, timeout=timeout,
@@ -78,11 +78,15 @@ def state():
                         "trusted": properties.get("trusted") == "yes",
                         "connected": properties.get("connected") == "yes"})
     return {"powered": fields.get("powered") == "yes",
+            "alias": fields.get("alias") or fields.get("name") or "AIFPB",
             "discovering": fields.get("discovering") == "yes",
+            "discoverable": fields.get("discoverable") == "yes",
+            "pairable": fields.get("pairable") == "yes",
             "devices": devices}
 
 
 def manage(req):
+    global _pairing_timer
     if not isinstance(req, dict):
         raise ValueError("Invalid Bluetooth request")
     op = req.get("op")
@@ -91,11 +95,31 @@ def manage(req):
         _run(("scan", "on"), timeout=5)
     elif op == "stop-scan":
         _run(("scan", "off"), timeout=5)
+    elif op == "discoverable":
+        enabled = req.get("enabled")
+        if type(enabled) is not bool:
+            raise ValueError("Invalid discoverable setting")
+        if enabled:
+            _power_on()
+            _run(("discoverable-timeout", "180"), timeout=5)
+            _run(("pairable", "on"), timeout=5)
+            _run(("discoverable", "on"), timeout=5)
+            if _pairing_timer:
+                _pairing_timer.cancel()
+            _pairing_timer = Timer(180, lambda: _run(("pairable", "off"), timeout=5))
+            _pairing_timer.daemon = True
+            _pairing_timer.start()
+        else:
+            _run(("discoverable", "off"), timeout=5)
+            _run(("pairable", "off"), timeout=5)
+            if _pairing_timer:
+                _pairing_timer.cancel()
+                _pairing_timer = None
     else:
         address = _address(req.get("address"))
         if op == "pair":
             _power_on()
-            _run(("pair", address), timeout=40, agent=True)
+            _run(("pair", address), timeout=40)
         elif op == "connect":
             _power_on()
             _run(("connect", address), timeout=20)
@@ -106,3 +130,31 @@ def manage(req):
         else:
             raise ValueError("Unknown Bluetooth operation")
     return state()
+
+
+def agent():
+    """Keep a BlueZ default agent registered for pairing initiated by phones."""
+    process = sp.Popen(("bluetoothctl", "--agent", "NoInputNoOutput"),
+                       stdin=sp.PIPE, text=True,
+                       env={"PATH": "/usr/bin:/bin", "NO_COLOR": "1"})
+    try:
+        time.sleep(.5)
+        if process.poll() is not None:
+            raise RuntimeError("bluetoothctl pairing agent did not start")
+        process.stdin.write("default-agent\n")
+        process.stdin.flush()
+        while process.poll() is None:
+            time.sleep(1)
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except sp.TimeoutExpired:
+                process.kill()
+                process.wait()
+    raise RuntimeError("bluetoothctl pairing agent stopped")
+
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "agent":
+    agent()

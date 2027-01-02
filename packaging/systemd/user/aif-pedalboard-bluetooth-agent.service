@@ -1,0 +1,12 @@
+[Unit]
+Description=AIF Pedalboard Bluetooth pairing agent
+After=bluetooth.service
+PartOf=aif-pedalboard.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/aif-pedalboard/bluetooth_control.py agent
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=aif-pedalboard.service

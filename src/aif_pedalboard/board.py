@@ -1709,8 +1709,9 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <div id="midi-routes"></div><div id="midi-route-msg" role="status"></div>
 <div class="bar"><button id="save-midi-routing" class="go">Save MIDI routing</button></div></dialog>
 <dialog id="bluetoothdlg"><header><span>BLUETOOTH AUDIO INPUT</span><button id="bluetooth-close">Close</button></header>
-<p>Open the phone's Bluetooth settings and make it discoverable, then scan here and pair it. Existing Bluetooth audio routing remains managed by the AIFPB audio service.</p>
+<p>To pair from the phone, turn on this switch and select the displayed AIFPB device in the phone's Bluetooth settings. It stays discoverable and pairable for three minutes. You can also scan for a discoverable phone and pair from here. Existing Bluetooth audio routing remains managed by the AIFPB audio service.</p>
 <small id="bluetooth-state"></small>
+<label class="bluetooth-toggle"><input id="bluetooth-discoverable" type="checkbox"> Make AIFPB discoverable and pairable for 3 minutes</label>
 <div class="bar"><button id="bluetooth-scan" class="go">Scan devices</button><button id="bluetooth-refresh">Refresh</button></div>
 <div id="bluetooth-devices"></div><div id="bluetooth-msg" role="status"></div>
 <small>Bluetooth playback latency and dropouts depend on the phone, radio conditions, and audio configuration.</small></dialog>
@@ -2272,6 +2273,8 @@ async function bluetoothRequest(payload){
 function renderBluetooth(d){
  const root=$('bluetooth-devices');root.replaceChildren();
  $('bluetooth-state').textContent=d.powered?'Bluetooth adapter is powered on.':'Bluetooth adapter is off. Scanning will try to power it on.';
+ $('bluetooth-discoverable').checked=!!d.discoverable;
+ $('bluetooth-state').textContent+=(d.powered?' Device name: ':' ')+(d.alias||'AIFPB')+'.';
  $('bluetooth-scan').textContent=d.discovering?'Stop scanning':'Scan devices';
  const devices=[...(d.devices||[])].sort((a,b)=>Number(b.paired)-Number(a.paired)||a.name.localeCompare(b.name));
  if(!devices.length){root.append(el('small',d.discovering?'Scanning…':'No devices found. Put the phone in Bluetooth discovery mode and scan.'));return}
@@ -2296,12 +2299,13 @@ async function openBluetooth(){
 }
 async function bluetoothAction(payload,message){
  $('bluetooth-msg').textContent=message;
- document.querySelectorAll('.bt-device-actions button,#bluetooth-scan,#bluetooth-refresh').forEach(b=>b.disabled=true);
+ document.querySelectorAll('.bt-device-actions button,#bluetooth-scan,#bluetooth-refresh,#bluetooth-discoverable').forEach(b=>b.disabled=true);
  try{const d=await bluetoothRequest(payload);renderBluetooth(d);$('bluetooth-msg').textContent=payload.op==='pair'?'Pairing finished. Start music on the phone and use the existing AIFPB Bluetooth audio controls.':''}
- catch(e){$('bluetooth-msg').textContent=e.message}
- finally{document.querySelectorAll('.bt-device-actions button,#bluetooth-scan,#bluetooth-refresh').forEach(b=>b.disabled=false)}
+ catch(e){$('bluetooth-msg').textContent=e.message;refreshBluetooth()}
+ finally{document.querySelectorAll('.bt-device-actions button,#bluetooth-scan,#bluetooth-refresh,#bluetooth-discoverable').forEach(b=>b.disabled=false)}
 }
 $('bluetooth-scan').onclick=()=>bluetoothAction({op:$('bluetooth-scan').textContent==='Stop scanning'?'stop-scan':'scan'},'Updating Bluetooth scan…');
+$('bluetooth-discoverable').onchange=e=>bluetoothAction({op:'discoverable',enabled:e.target.checked},e.target.checked?'Making AIFPB discoverable…':'Turning discoverability off…');
 $('bluetooth-refresh').onclick=refreshBluetooth;$('bluetooth-close').onclick=()=>$('bluetoothdlg').close();
 let midiRoutesDraft=[];
 function renderMidiChannels(channels){

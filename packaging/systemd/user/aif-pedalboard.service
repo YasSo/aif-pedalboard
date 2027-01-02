@@ -1,6 +1,6 @@
 [Unit]
 Description=AIF Pedalboard JACK2 audio engine
-Wants=aif-pedalboard-carla.service aif-pedalboard-bt.service aif-pedalboard-midi-bridge.service
+Wants=aif-pedalboard-carla.service aif-pedalboard-bt.service aif-pedalboard-midi-bridge.service aif-pedalboard-bluetooth-agent.service
 Conflicts=carla-headless.service
 After=carla-headless.service
 StartLimitIntervalSec=0
