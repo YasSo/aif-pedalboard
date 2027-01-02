@@ -1710,6 +1710,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <div class="bar"><button id="save-midi-routing" class="go">Save MIDI routing</button></div></dialog>
 <dialog id="bluetoothdlg"><header><span>BLUETOOTH AUDIO INPUT</span><button id="bluetooth-close">Close</button></header>
 <p>Open the phone's Bluetooth settings and make it discoverable, then scan here and pair it. Existing Bluetooth audio routing remains managed by the AIFPB audio service.</p>
+<small id="bluetooth-state"></small>
 <div class="bar"><button id="bluetooth-scan" class="go">Scan devices</button><button id="bluetooth-refresh">Refresh</button></div>
 <div id="bluetooth-devices"></div><div id="bluetooth-msg" role="status"></div>
 <small>Bluetooth playback latency and dropouts depend on the phone, radio conditions, and audio configuration.</small></dialog>
@@ -2270,6 +2271,7 @@ async function bluetoothRequest(payload){
 }
 function renderBluetooth(d){
  const root=$('bluetooth-devices');root.replaceChildren();
+ $('bluetooth-state').textContent=d.powered?'Bluetooth adapter is powered on.':'Bluetooth adapter is off. Scanning will try to power it on.';
  $('bluetooth-scan').textContent=d.discovering?'Stop scanning':'Scan devices';
  const devices=[...(d.devices||[])].sort((a,b)=>Number(b.paired)-Number(a.paired)||a.name.localeCompare(b.name));
  if(!devices.length){root.append(el('small',d.discovering?'Scanning…':'No devices found. Put the phone in Bluetooth discovery mode and scan.'));return}

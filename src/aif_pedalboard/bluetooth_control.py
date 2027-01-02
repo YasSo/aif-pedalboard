@@ -2,6 +2,7 @@
 
 import re
 import subprocess as sp
+import time
 
 
 ADDRESS = re.compile(r"^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}$")
@@ -43,6 +44,17 @@ def _properties(address):
     return values
 
 
+def _power_on():
+    _run(("power", "on"), timeout=8)
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        output = _run(("show",), timeout=4)
+        if re.search(r"(?im)^\s*Powered:\s*yes\s*$", output):
+            return
+        time.sleep(.25)
+    raise RuntimeError("Bluetooth adapter did not power on. Check the adapter and bluetooth.service.")
+
+
 def state():
     controller = _run(("show",), timeout=4)
     fields = {}
@@ -75,14 +87,17 @@ def manage(req):
         raise ValueError("Invalid Bluetooth request")
     op = req.get("op")
     if op == "scan":
+        _power_on()
         _run(("scan", "on"), timeout=5)
     elif op == "stop-scan":
         _run(("scan", "off"), timeout=5)
     else:
         address = _address(req.get("address"))
         if op == "pair":
+            _power_on()
             _run(("pair", address), timeout=40, agent=True)
         elif op == "connect":
+            _power_on()
             _run(("connect", address), timeout=20)
         elif op == "disconnect":
             _run(("disconnect", address), timeout=10)
