@@ -28,6 +28,12 @@ sudo systemctl enable --now "aif-pedalboard-display@$(id -un).service"
 
 AIFPBのJACKサービスがCarla、MIDI、Bluetooth用サービスを起動します。切替後は `systemctl --user status aif-pedalboard.service` と `sudo systemctl status pipedald.service` で状態を確認できます。
 
+## Bluetooth Audio用にスマートフォンをペアリングする
+
+Web UIのメニューから **Bluetooth Audio** を開きます。スマートフォンをBluetoothの検索またはペアリング画面にしてから、AIFPB側でスキャンし、対象端末の **Pair** を選びます。ペアリング後は同じ一覧から **Connect** または **Disconnect** を実行できます。**Forget** は保存済みのペアリングを解除します。
+
+Web UIはペアリングとBluetooth接続を管理します。音声のルーティングは既存のAIFPB Bluetooth Audioサービスが行います。スマートフォンが接続しても音がAIFPBの出力へ届かない場合は、`systemctl --user status aif-pedalboard-bt.service` を確認してください。
+
 ## 標準のCarlaを起動する
 
 AIFPBとPiPedalを停止してからCarlaを起動します。次のコマンドは両方の自動起動も無効にします。

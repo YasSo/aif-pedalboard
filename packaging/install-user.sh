@@ -56,7 +56,7 @@ sudo apt-get install -y --no-install-recommends \
     pyqt5-dev-tools libmagic-dev liblo-dev libasound2-dev libpulse-dev \
     libx11-dev libxcursor-dev libxext-dev qtbase5-dev libfluidsynth-dev \
     alsa-utils kbd jackd2 jack-example-tools a2jmidid libjack-jackd2-dev liblilv-0-0 lilv-utils lv2-dev \
-    pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth
+    pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez
 
 kxstudio_deb="$install_tmp/kxstudio-repos.deb"
 kxstudio_pool_url='https://ppa.launchpadcontent.net/kxstudio-debian/kxstudio/ubuntu/pool/main/k/kxstudio-repos/kxstudio-repos_11.2.0_all.deb'
@@ -224,7 +224,7 @@ if [ -f "$factory_cab_ir" ]; then
         ln -s "$factory_cab_ir" "$cab_ir_dir/Modern UK 001.wav"
     fi
 fi
-for name in board.py start.py display.py; do
+for name in board.py start.py display.py bluetooth_control.py; do
     sudo install -m 0644 "$repo_dir/src/aif_pedalboard/$name" "$lib_dir/$name"
 done
 sudo install -m 0644 "$repo_dir/packaging/tools/aif-pedalboard-fx" "$lib_dir/fx.py"

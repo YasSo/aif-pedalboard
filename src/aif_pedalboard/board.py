@@ -1,6 +1,7 @@
 import select
 import re
 import os,sys,time,json,fcntl,subprocess as sp,socket,tempfile
+import bluetooth_control as bt
 from urllib.parse import unquote,urlsplit
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
@@ -1485,6 +1486,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=='/display-settings':
             try:return self.reply(load_display_settings())
             except Exception as e:return self.reply(dict(error=str(e)),409)
+        if self.path=='/bluetooth':
+            try:return self.reply(bt.state())
+            except Exception as e:return self.reply(dict(error=str(e)),409)
         if self.path=='/fx-available':
             try:return self.reply(dict(plugins=fx_available()))
             except Exception as e:return self.reply(dict(error=str(e)),409)
@@ -1510,13 +1514,14 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(.09)
         except OSError:pass
     def do_POST(self):
-        if not self.valid() or self.path not in ('/apply','/preview-loop','/preview-pedal','/preview-board','/pedal-presets','/fx-add','/channel-map','/midi-settings','/midi-routing','/display-settings') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
+        if not self.valid() or self.path not in ('/apply','/preview-loop','/preview-pedal','/preview-board','/pedal-presets','/fx-add','/channel-map','/midi-settings','/midi-routing','/display-settings','/bluetooth') or self.headers.get('X-AIFPB')!='1' or self.headers.get('Origin')!='http://'+self.headers['Host']:return self.send_error(403)
         try:
-            self.connection.settimeout(6)
+            self.connection.settimeout(60 if self.path=='/bluetooth' else 6)
             size=int(self.headers.get('Content-Length','0'))
             if not 1<=size<=65536:raise ValueError('Invalid size')
             req=json.loads(self.rfile.read(size))
-            if self.path=='/preview-loop':preview_loops(req.get('loops'))
+            if self.path=='/bluetooth':return self.reply(bt.manage(req))
+            elif self.path=='/preview-loop':preview_loops(req.get('loops'))
             elif self.path=='/preview-pedal':preview_pedal(req)
             elif self.path=='/preview-board':preview_board(req)
             elif self.path=='/pedal-presets':return self.reply(dict(pedalPresets=store_pedal_preset(req)))
@@ -1577,6 +1582,7 @@ body{background:#101216;max-width:1460px;padding:0 clamp(10px,2vw,32px) 16px;col
 .preset-nav,.preset-nav #step10,.preset-nav #step10-right{display:flex;align-items:center;gap:4px}.preset-nav #step10[hidden],.preset-nav #step10-right[hidden]{display:none}.preset-nav button{min-width:38px;padding:5px;font-size:21px;line-height:1}
 .menudlg{width:min(360px,92vw)}.menudlg>button{width:100%;text-align:left}.menu-option{margin-top:10px;padding:8px 4px}.menu-option input{min-height:22px;width:22px;accent-color:var(--green)}
 .channel-map-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.channel-map-grid h3{margin:8px 0}.channel-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #354452}.channel-row select{min-width:100px}
+.bt-device{display:flex;align-items:center;gap:8px;border-bottom:1px solid #354452;padding:9px 0;flex-wrap:wrap}.bt-device-info{flex:1 1 220px;min-width:0}.bt-device-info b,.bt-device-info small{display:block;overflow-wrap:anywhere}.bt-device-actions{display:flex;gap:5px;flex-wrap:wrap}.bt-device-actions button{min-height:36px;padding:5px 9px;font-size:13px}#bluetooth-msg{color:#ffca81;min-height:22px;margin:8px 0}
 .midi-channel-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.midi-channel-grid label{justify-content:flex-start;padding:8px;background:#202830;border-radius:8px}.midi-channel-grid input{accent-color:var(--green)}
 .midi-route-controls label{display:grid;gap:5px;flex:1 1 220px;min-width:0}.midi-route-controls select{width:100%;min-width:0}.midi-route-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #354452;overflow-wrap:anywhere}.midi-route-row span{min-width:0}.midi-route-row button{min-height:34px;padding:4px 10px;flex:none}
 .display-size-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}.display-size-row input{width:100px}
@@ -1683,7 +1689,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <div class="bar"><button id="register-fx" class="go">Add FX to Carla</button></div>
 <small>Only already-installed LV2 plugins with supported mono/stereo ports are listed. Adding an FX restarts Carla briefly.</small><div id="addmsg" role="status"></div></dialog>
 <dialog id="menudlg" class="menudlg"><header><span>MENU</span><button id="menu-close">Close</button></header>
-<button id="menu-assets">Manage Assets and FX</button><button id="menu-channel-map">AIF Channel Assignments</button><button id="menu-midi">MIDI Settings</button><button id="menu-display">TUI Display Settings</button>
+<button id="menu-assets">Manage Assets and FX</button><button id="menu-channel-map">AIF Channel Assignments</button><button id="menu-midi">MIDI Settings</button><button id="menu-bluetooth">Bluetooth Audio</button><button id="menu-display">TUI Display Settings</button>
 <label class="menu-option"><input id="show-ten-steps" type="checkbox"> Show ±10 preset buttons</label></dialog>
 <dialog id="channeldlg"><header><span>AIF CHANNEL ASSIGNMENTS</span><button id="channels-close">Close</button></header>
 <p id="channel-summary">Detecting the connected AIF…</p>
@@ -1698,6 +1704,11 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <div class="bar midi-route-controls"><label>Controller output<select id="midi-route-source"></select></label><label>Carla MIDI input<select id="midi-route-target"></select></label><button id="midi-route-add">Add route</button></div>
 <div id="midi-routes"></div><div id="midi-route-msg" role="status"></div>
 <div class="bar"><button id="save-midi-routing" class="go">Save MIDI routing</button></div></dialog>
+<dialog id="bluetoothdlg"><header><span>BLUETOOTH AUDIO INPUT</span><button id="bluetooth-close">Close</button></header>
+<p>Open the phone's Bluetooth settings and make it discoverable, then scan here and pair it. Existing Bluetooth audio routing remains managed by the AIFPB audio service.</p>
+<div class="bar"><button id="bluetooth-scan" class="go">Scan devices</button><button id="bluetooth-refresh">Refresh</button></div>
+<div id="bluetooth-devices"></div><div id="bluetooth-msg" role="status"></div>
+<small>Bluetooth playback latency and dropouts depend on the phone, radio conditions, and audio configuration.</small></dialog>
 <dialog id="displaydlg"><header><span>TUI DISPLAY SETTINGS</span><button id="display-close">Close</button></header>
 <label><input id="display-enabled" type="checkbox"> Enable on-device TUI</label>
 <label class="display-size-row">Terminal size<select id="display-size-mode"><option value="auto">Auto</option><option value="custom">Set rows and columns</option></select></label>
@@ -2244,9 +2255,48 @@ $('menu-open').onclick=()=> $('menudlg').showModal();$('menu-close').onclick=()=
 $('menu-assets').onclick=()=>{$('menudlg').close();$('adddlg').showModal();loadFxChoices()};
 $('menu-channel-map').onclick=()=>{$('menudlg').close();openChannelMap()};
 $('menu-midi').onclick=()=>{$('menudlg').close();openMidiSettings()};
+$('menu-bluetooth').onclick=()=>{$('menudlg').close();openBluetooth()};
 $('menu-display').onclick=()=>{$('menudlg').close();openDisplaySettings()};
 $('show-ten-steps').onchange=e=>showTenSteps(e.target.checked);
 $('channels-close').onclick=()=>$('channeldlg').close();$('save-channel-map').onclick=saveChannelMap;
+let bluetoothTimer=null;
+async function bluetoothRequest(payload){
+ const options=payload?{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify(payload)}:{};
+ const r=await fetch('/bluetooth',options),d=await r.json();if(!r.ok)throw Error(d.error||'Bluetooth request failed');return d
+}
+function renderBluetooth(d){
+ const root=$('bluetooth-devices');root.replaceChildren();
+ $('bluetooth-scan').textContent=d.discovering?'Stop scanning':'Scan devices';
+ const devices=[...(d.devices||[])].sort((a,b)=>Number(b.paired)-Number(a.paired)||a.name.localeCompare(b.name));
+ if(!devices.length){root.append(el('small',d.discovering?'Scanning…':'No devices found. Put the phone in Bluetooth discovery mode and scan.'));return}
+ for(const device of devices){
+  const row=document.createElement('div');row.className='bt-device';
+  const info=document.createElement('div');info.className='bt-device-info';
+  const name=el('b',device.name||device.address),details=el('small',device.address+' · '+(device.connected?'Connected':'Disconnected')+(device.paired?' · Paired':''));
+  info.append(name,details);row.append(info);
+  const actions=document.createElement('div');actions.className='bt-device-actions';
+  if(!device.paired)actions.append(bluetoothButton('Pair',()=>bluetoothAction({op:'pair',address:device.address},'Pairing…')));
+  else if(!device.connected)actions.append(bluetoothButton('Connect',()=>bluetoothAction({op:'connect',address:device.address},'Connecting…')));
+  if(device.connected)actions.append(bluetoothButton('Disconnect',()=>bluetoothAction({op:'disconnect',address:device.address},'Disconnecting…')));
+  if(device.paired)actions.append(bluetoothButton('Forget',()=>{if(confirm('Remove pairing for '+(device.name||device.address)+'?'))bluetoothAction({op:'remove',address:device.address},'Removing pairing…')}));
+  row.append(actions);root.append(row)
+ }
+}
+function bluetoothButton(label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;return b}
+async function refreshBluetooth(){try{renderBluetooth(await bluetoothRequest())}catch(e){$('bluetooth-msg').textContent=e.message}}
+async function openBluetooth(){
+ $('bluetoothdlg').showModal();$('bluetooth-msg').textContent='';await refreshBluetooth();clearInterval(bluetoothTimer);
+ bluetoothTimer=setInterval(()=>{if($('bluetoothdlg').open)refreshBluetooth();else clearInterval(bluetoothTimer)},2500)
+}
+async function bluetoothAction(payload,message){
+ $('bluetooth-msg').textContent=message;
+ document.querySelectorAll('.bt-device-actions button,#bluetooth-scan,#bluetooth-refresh').forEach(b=>b.disabled=true);
+ try{const d=await bluetoothRequest(payload);renderBluetooth(d);$('bluetooth-msg').textContent=payload.op==='pair'?'Pairing finished. Start music on the phone and use the existing AIFPB Bluetooth audio controls.':''}
+ catch(e){$('bluetooth-msg').textContent=e.message}
+ finally{document.querySelectorAll('.bt-device-actions button,#bluetooth-scan,#bluetooth-refresh').forEach(b=>b.disabled=false)}
+}
+$('bluetooth-scan').onclick=()=>bluetoothAction({op:$('bluetooth-scan').textContent==='Stop scanning'?'stop-scan':'scan'},'Updating Bluetooth scan…');
+$('bluetooth-refresh').onclick=refreshBluetooth;$('bluetooth-close').onclick=()=>$('bluetoothdlg').close();
 let midiRoutesDraft=[];
 function renderMidiChannels(channels){
  const root=$('midi-channels');root.replaceChildren();

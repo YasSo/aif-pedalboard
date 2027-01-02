@@ -28,6 +28,12 @@ sudo systemctl enable --now "aif-pedalboard-display@$(id -un).service"
 
 The AIFPB JACK service starts the Carla, MIDI, and Bluetooth services. Check the mode with `systemctl --user status aif-pedalboard.service` and `sudo systemctl status pipedald.service`.
 
+## Pair a phone for Bluetooth audio
+
+Open the Web UI menu and choose **Bluetooth Audio**. Put the phone in its Bluetooth discovery or pairing screen, scan from AIFPB, and choose **Pair**. After pairing, use **Connect** or **Disconnect** in the same list. **Forget** removes the saved pairing.
+
+The Web UI manages pairing and the Bluetooth connection. Audio routing continues to use the AIFPB Bluetooth audio service. Check `systemctl --user status aif-pedalboard-bt.service` if the phone connects but its audio does not reach the AIFPB output.
+
 ## Starting standard Carla
 
 Stop both AIFPB and PiPedal before starting Carla. The following commands also disable their automatic startup:
