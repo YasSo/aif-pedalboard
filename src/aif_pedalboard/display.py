@@ -121,7 +121,10 @@ def main(s):
             if s is not screen: s.noutrefresh()
             curses.doupdate()
         keys=['wah','loop1','loop2','nam','cab','reverb']; titles=['FX1','LOOP 1','LOOP 2','NAM','FX2','FX3']
+        title_by_key=dict(zip(keys,titles))
         enabled=p.get('enabled',{}) if isinstance(p,dict) else {}
+        preset_order=p.get('order',keys) if isinstance(p,dict) else keys
+        if not isinstance(preset_order,list) or len(set(preset_order))!=len(preset_order) or any(k not in keys for k in preset_order): preset_order=keys
         fx=p.get('fx',{}) if isinstance(p,dict) else {}
         if not isinstance(fx,dict): fx={}
         if not isinstance(enabled,dict): enabled={}
@@ -143,7 +146,7 @@ def main(s):
             put(0,0,'┌─ '+title+' '+'─'*max(0,width-len(title)-6)+'┐',bold=True)
             status='JACK '+('ACTIVE' if jack else 'WAIT')+'  '+audio_config()+'  BT '+('CONNECTED' if bt else 'WAIT')
             put(1,2,status[:max(0,width-16)],reverse=not jack,bold=True)
-            active_count=sum(bool(enabled.get(k,False)) for k in keys) if p else 0
+            active_count=sum(bool(enabled.get(k,False)) for k in preset_order) if p else 0
             put(1,width-14,datetime.datetime.now().strftime('%m/%d %H:%M'),bold=True)
             sides(1); hline(2)
             hline(3,title='PRESET '+n)
@@ -157,9 +160,6 @@ def main(s):
             c1=mode(p.get('ch1')) if p else 'WAIT'; c2=mode(p.get('ch2')) if p else 'WAIT'
             side=width//2-12
             room=width-side-2
-            title_by_key=dict(zip(keys,titles))
-            preset_order=p.get('order',keys) if isinstance(p,dict) else keys
-            if not isinstance(preset_order,list) or set(preset_order)!=set(keys): preset_order=keys
             for row,key in enumerate(preset_order,start=4):
                 active=bool(enabled.get(key,False)) if p else False
                 state='ON' if active else ('OFF' if p else 'WAIT')
@@ -176,7 +176,7 @@ def main(s):
             put(15,0,left_input+'│'+right_input+'│',bold=True)
             hline(16)
             hline(17,title='SIGNAL CHAIN  (RIGHT TO LEFT)')
-            cell=14; gap=2; total=6*cell+5*gap; start=max(1,(width-total)//2)
+            cell=14; gap=2; total=len(preset_order)*cell+max(0,len(preset_order)-1)*gap; start=max(1,(width-total)//2)
             chain_keys=list(reversed(preset_order))
             chain_titles=[title_by_key[key] for key in chain_keys]
             for i,(key,title) in enumerate(zip(chain_keys,chain_titles)):
@@ -193,7 +193,7 @@ def main(s):
                 put(21,x,'│'+first.center(limit)+'│',reverse=not active,highlight=active)
                 put(22,x,'│'+second.center(limit)+'│',reverse=not active,highlight=active)
                 put(23,x,'└'+'─'*(cell-2)+'┘',reverse=not active,bold=True,highlight=active)
-                if i<5: put(20,x+cell,'←',bold=True)
+                if i<len(chain_keys)-1: put(20,x+cell,'←',bold=True)
             for y in range(18,24): sides(y)
             hline(24)
             hline(25,title='OUTPUT')
@@ -222,8 +222,11 @@ def main(s):
         put(20,68,'INPUT  CH2',bold=True); put(22,68,'[ '+c2+' ]',bold=True)
         rule(25)
         put(27,4,'SIGNAL CHAIN',bold=True); put(27,20,'←  RIGHT TO LEFT  ←',bold=True)
-        cell=19; gap=1; total=6*cell+5*gap; start=max(4,(width-total)//2)
-        for i,(key,title) in enumerate(zip(keys,titles)):
+        chain=list(preset_order)
+        gap=1; cell=max(10,min(19,(width-8-max(0,len(chain)-1)*gap)//max(1,len(chain))))
+        total=len(chain)*cell+max(0,len(chain)-1)*gap; start=max(4,(width-total)//2)
+        for i,key in enumerate(chain):
+            title=title_by_key[key]
             x=start+i*(cell+gap); active=bool(enabled.get(key,False)) if p else False
             put(30,x+(cell-len(title))//2,title,bold=True)
             status=('● ON' if active else '○ OFF') if p else '○ WAIT'

@@ -11,6 +11,10 @@ _bt_spec=importlib.util.spec_from_file_location('aifpb_bluetooth_control',Path(_
 if _bt_spec is None or _bt_spec.loader is None:raise ImportError('AIFPB Bluetooth controls are unavailable')
 bt=importlib.util.module_from_spec(_bt_spec)
 _bt_spec.loader.exec_module(bt)
+_graph_spec=importlib.util.spec_from_file_location('aifpb_board_graph',Path(__file__).with_name('board_graph.py'))
+if _graph_spec is None or _graph_spec.loader is None:raise ImportError('AIFPB pedalboard graph support is unavailable')
+graph_model=importlib.util.module_from_spec(_graph_spec)
+_graph_spec.loader.exec_module(graph_model)
 os.environ["LC_ALL"]="C"
 home=Path.home()
 cfg=home/'.config/aif-pedalboard/board.json'
@@ -133,10 +137,14 @@ def check(p):
             type(value['return_invert']) is not bool):
             raise ValueError('Invalid loop settings: '+key)
     if 'fx' in p and (not isinstance(p['fx'],dict) or set(p['fx']) not in (set(defaults),set(defaults)|{'cab'}) or not all(isinstance(n,str) and n for n in p['fx'].values())):raise ValueError('Invalid FX settings')
-    if set(p)-{'fx','model','ir','revIR','knobs','loops'}!=set('name ch1 ch2 order enabled'.split()) or type(p['name'])!=str or not 1<=len(p['name'].strip())<=48:raise ValueError('Check the preset name and fields')
+    if set(p)-{'fx','model','ir','revIR','knobs','loops','graph'}!=set('name ch1 ch2 order enabled'.split()) or type(p['name'])!=str or not 1<=len(p['name'].strip())<=48:raise ValueError('Check the preset name and fields')
     if any(p[k] not in ('fx','mute','thru') for k in ('ch1','ch2')) or any(type(p.get(k,''))!=str for k in ('ir','model','revIR')):raise ValueError('Invalid input settings')
     if not isinstance(p.get('knobs',{}),dict) or any(not isinstance(v,dict) for v in p.get('knobs',{}).values()):raise ValueError('Invalid pedal settings')
-    if sorted(p['order'])!=sorted(blocks) or p['order'][-1]!='reverb' or set(p['enabled'])!=set(blocks) or not all(type(x)==bool for x in p['enabled'].values()):raise ValueError('Invalid pedal order or duplicate blocks')
+    if (not isinstance(p['order'],list) or len(p['order'])>graph_model.MAX_ELEMENTS or
+        len(set(p['order']))!=len(p['order']) or any(k not in blocks for k in p['order']) or
+        not isinstance(p['enabled'],dict) or set(p['enabled'])!=set(p['order']) or
+        not all(type(x) is bool for x in p['enabled'].values())):raise ValueError('Invalid pedal order or duplicate blocks')
+    p['graph']=graph_model.from_legacy(p)
 def init():
     if cfg.exists():
         bank=read(cfg)
@@ -439,9 +447,9 @@ def plan(p):
         if target:result.update((cap(i),target) for i in inputs if cap(i))
     signals=[cap(i) for i in (1,2) if cap(i) and p['ch'+str(i)]=='fx']
     fx=slots(p)
-    chosen=[fx[k] for k in fx if p['enabled'][k]]
+    chosen=[fx[k] for k in p['order'] if k in fx and p['enabled'][k]]
     if len(set(chosen))!=len(chosen):raise ValueError('A plugin cannot be used in more than one slot')
-    if fx['reverb']==CAB:raise ValueError('Use Cab IR in FX1 or FX2')
+    if 'reverb' in p['order'] and fx['reverb']==CAB:raise ValueError('Use Cab IR in FX1 or FX2')
     if not signals:return result
     for n in chosen:
         if n!=CAB and n not in catalog:raise ValueError('FX is not loaded: '+n)
@@ -733,9 +741,13 @@ def store_pedal_preset(req):
     return bank
 
 def selected(p):
-    sel={k:p.get(k,'') for k in tags}
-    if not sel['revIR'] or defaults['reverb'] not in slots(p).values():sel.pop('revIR')
-    active=fixed | set(slots(p).values())
+    # Keep assets for elements that are actually on this board. The Carla
+    # project still contains dormant NAM/Cab slots for pool compatibility.
+    sel={}
+    for key,element in (('model','nam'),('ir','cab'),('revIR','reverb')):
+        if element in p['order'] and p.get(key):sel[key]=p[key]
+    configured=slots(p)
+    active=fixed | {configured[k] for k in p['order'] if k in configured}
     sel['_fx']=sorted(active-fixed)
     overrides={k:v for k,v in p.get('knobs',{}).items() if k in active and v}
     if overrides:sel['knobs']=overrides
@@ -904,7 +916,7 @@ def osc_parameter(plugin_id,parameter_id,value,sock=None):
         with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:sock.sendto(msg,('127.0.0.1',22752))
 def reverb_parameters(p):
     name=defaults['reverb']
-    if name not in slots(p).values():return None
+    if 'reverb' not in p.get('order',()) or name not in slots(p).values():return None
     root=ET.parse(baseproject).getroot()
     changes=p.get('knobs',{}).get(name,{})
     if changes:write_knobs(root,{name:changes})
@@ -923,7 +935,8 @@ def reverb_parameters(p):
     return None
 def live_parameters(p,rows):
     root=ET.parse(baseproject).getroot()
-    active=fixed | set(slots(p).values())
+    configured=slots(p)
+    active=fixed | {configured[k] for k in p['order'] if k in configured}
     changes={name:values for name,values in p.get('knobs',{}).items() if name in active}
     if changes:write_knobs(root,changes)
     schema=describe(root);params={};volumes={}
@@ -1090,9 +1103,12 @@ def preview_board(req):
         if current.get('stamp')!=req.get('stamp') or current.get('n')!=n:
             raise ValueError('The active preset changed; reopen the editor to preview pedal states')
         enabled=req.get('enabled')
-        if not isinstance(enabled,dict) or set(enabled)!=set(blocks) or not all(type(v) is bool for v in enabled.values()):
+        order=req.get('order',current['preset']['order'])
+        if (not isinstance(order,list) or len(order)>graph_model.MAX_ELEMENTS or len(set(order))!=len(order) or
+            any(k not in blocks for k in order) or not isinstance(enabled,dict) or set(enabled)!=set(order) or
+            not all(type(v) is bool for v in enabled.values())):
             raise ValueError('Invalid pedal states')
-        p=dict(current['preset']);p['enabled']=dict(enabled)
+        p=dict(current['preset']);p['order']=list(order);p['enabled']=dict(enabled)
         if 'fx' in req:p['fx']=req['fx']
         for key in ('model','ir','revIR','order','loops'):
             if key in req:p[key]=req[key]
@@ -1173,7 +1189,7 @@ def ensure_files(p,force=False):
                 scan()
                 choose(pool,match(pool,sel))
                 graph()
-                if any(p['enabled'][k] and n!=CAB and n not in catalog for k,n in slots(p).items()):continue
+                if any(p['enabled'].get(k,False) and n!=CAB and n not in catalog for k,n in slots(p).items()):continue
                 time.sleep(.6)
                 scan()
                 return
@@ -1211,7 +1227,7 @@ def action(req):
             p=current['preset']
             key=req['key']
             if key in ('ch1','ch2'):p[key]=req['value']
-            elif key in blocks:p['enabled'][key]=req['value']
+            elif key in p['enabled']:p['enabled'][key]=req['value']
             else:raise ValueError('Unknown operation')
         else:raise ValueError('Unknown operation')
         fast_select=(op=='select' and bool(catalog) and not req.get('fallback') and ready.exists() and match(read(ready),selected(p)))
@@ -1222,7 +1238,8 @@ def action(req):
                 p.update({key:v for key,v in read(ready)['base'].items() if key!='_fx'})
                 p.update(ch1='mute',ch2='mute')
             missing=[k for k,n in slots(p).items() if n!=CAB and n not in catalog]
-            for slot in missing:p['enabled'][slot]=False
+            for slot in missing:
+                if slot in p['enabled']:p['enabled'][slot]=False
         plan(p)
         if op!='preload' and 'fx' not in (p['ch1'],p['ch2']):
             pool=read(ready)
@@ -1573,6 +1590,7 @@ page=r'''
 <style>
 *{box-sizing:border-box}body{margin:auto;max-width:1024px;background:#101418;color:#f2f6f7;font:15px system-ui;padding:14px}header,.bar,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{justify-content:space-between;color:#90a4ad;font:bold 13px monospace;letter-spacing:2px}button,input,select{border:1px solid #37434d;font:inherit;font-weight:600;background:#202830;color:inherit;border-radius:9px;min-height:43px;padding:8px 12px;max-width:100%}button{cursor:pointer;touch-action:manipulation}button:disabled{opacity:.35}button:active{transform:scale(.96)}button.active,.go{color:#092621;background:#79e5c2;border-color:transparent}h1{font-size:23px;margin:10px 0}small{color:#a3b6bf}#rack,#editrack{display:grid;grid-template-columns:repeat(6,1fr);gap:7px;margin:12px 0}.pedal{border-top:4px solid var(--t);background:#242c34;border-radius:10px;min-width:0;padding:6px;text-align:center}.pedal button{width:100%;padding:4px;font-size:14px}.pedal .lit{background:var(--t);color:#111923}.ar{display:flex;gap:4px;margin-top:5px}.ar button{min-width:0;padding:0}#bank{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:6px;margin:10px 0}#bank button{text-align:left;font-size:14px;overflow-wrap:anywhere}#bank b{display:block;font:700 13px monospace}#hint{color:#ffcb86;min-height:20px;margin:6px 0}#name{flex:1;min-width:100px}#num{width:83px}hr{border:0;border-top:1px solid #364048;margin:14px 0}#title{overflow-wrap:anywhere}label{display:flex;align-items:center;gap:6px}#editrack .pedal:last-child{display:grid;align-content:center}
 @media(max-width:650px){#rack,#editrack{grid-template-columns:repeat(3,1fr)}body{padding:10px}.bar{gap:5px}button,select{padding:6px 9px}#bank{grid-template-columns:1fr 1fr}}
+.element-tools{display:flex;gap:8px;align-items:center;margin:8px 0}.element-tools select{flex:1;min-width:0}
 #channels,#edchannels{column-gap:32px;row-gap:18px;margin-block:12px}
 :is(#channels,#edchannels) .row{display:grid;grid-template-columns:38px repeat(3,1fr);gap:5px;flex:1 1 320px;font:bold 14px system-ui}
 button[data-mode]{padding:6px 4px;letter-spacing:.02em}
@@ -1677,8 +1695,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <div id="hint" role="status"></div>
 <main id="play">
 <article><div class="bar top"><h1 id="title">—</h1><button id="save-live" class="go" title="Save current preset" hidden>Save</button><div class="preset-nav"><span id="step10" hidden><button id="prev10" title="Back ten presets">≪</button></span><button id="prev-preset" title="Previous preset">‹</button><button id="next-preset" title="Next preset">›</button><span id="step10-right" hidden><button id="next10" title="Forward ten presets">≫</button></span></div><button id="edit" aria-label="Edit or duplicate" title="Edit or duplicate">⚙︎</button><button id="openbank">☰ Presets</button></div><div id="fx-monitor" class="fx-monitor" aria-live="polite" hidden></div>
-<div class="stage"><div class="bar" id="channels"></div><div id="rack"></div><div class="foot"><b>OUT 1 / 2</b><small><span class="mono">MONO</span><span class="stereo">STEREO</span><span class="bypass">BYPASS</span><u>⊥ MUTE</u></small></div></div>
-<small>Loop mix and phase changes can be auditioned in the editor. Save and apply stores them in the preset.</small></article>
+<div class="stage"><div class="bar" id="channels"></div><div id="rack"></div><div class="foot"><b>OUT 1 / 2</b><small><span class="mono">MONO</span><span class="stereo">STEREO</span><span class="bypass">BYPASS</span><u>⊥ MUTE</u></small></div></div></article>
 <aside><header>PRESETS <span id="count"></span><button id="closebank">Close</button></header><button id="manage">Preload presets</button><div id="bank"></div></aside></main>
 <section id="editor" hidden>
 <div class="bar editor-heading"><h1>Edit preset</h1><button id="cancel-top">Back</button><button id="save-top" class="go">Save and apply</button></div><label>Copy from<select id="original"></select></label>
@@ -1952,7 +1969,7 @@ function buses(p){
  const sizes=p.order.map(k=>data.plugins?.[names[k]]?.map(v=>v.length)||[1,1]);
  let next=2;
  const result=[];
- for(let i=5;i>=0;--i){
+ for(let i=p.order.length-1;i>=0;--i){
   const [ins,outs]=sizes[i],on=p.enabled[p.order[i]];
   const pair=on&&outs===2&&next===2;
   result[i]={ins,outs,pair,on};
@@ -2005,13 +2022,33 @@ function rack(p,editing){
   }),0)
  });
  gear.setAttribute('aria-label',names[k]+' settings');gear.className='settings';box.append(gear)
- if(editing&&i<5){
+ if(editing&&p.order.length>1){
  const ar=el('div','');ar.className='ar';
  for(const d of [1,-1]){
  const a=btn(d<0?'Previous →':'← Next',()=>{const j=i+d;[p.order[i],p.order[j]]=[p.order[j],p.order[i]];rack(p,true)});
- a.disabled=i+d<0||i+d>=5;ar.append(a)}
+ a.disabled=i+d<0||i+d>=p.order.length;ar.append(a)}
  box.append(ar)}
+ if(editing){
+  const remove=btn('Remove',()=>{p.order.splice(i,1);delete p.enabled[k];rack(p,true);scheduleBoardPreview()});
+  remove.className='remove-element';box.append(remove)
+ }
  root.append(box)})
+ if(root.nextElementSibling?.classList.contains('element-tools'))root.nextElementSibling.remove();
+ if(editing){
+  const tools=document.createElement('div');tools.className='element-tools';
+  const pick=document.createElement('select');pick.setAttribute('aria-label','Add an FX or external Loop');
+  pick.add(new Option('Add an FX or external Loop…',''));
+  const labels={wah:'FX1',loop1:'External Loop 1',loop2:'External Loop 2',nam:'NAM',cab:'Cab IR',reverb:'Reverb'};
+  for(const key of Object.keys(names))if(!p.order.includes(key))pick.add(new Option(labels[key],key));
+  const add=btn('Add',()=>{
+   const key=pick.value;if(!key)return;
+   if(p.order.length>=6){$('hint').textContent='A pedalboard can contain up to six elements.';return}
+   p.order.push(key);p.enabled[key]=false;
+   rack(p,true);scheduleBoardPreview()
+  });
+  add.disabled=pick.options.length<2||p.order.length>=6;
+  tools.append(pick,add);root.after(tools)
+ }
  schedule()
 }
 let frame;
@@ -2020,7 +2057,31 @@ function draw(){
  const edit=!$('editor').hidden,p=edit?draft:data?.live?.preset;
  const root=$(edit?'editrack':'rack'),stage=root.parentElement;
  stage.querySelector('.wires')?.remove();
- if(!p||!stage.clientWidth||root.children.length!==6)return;
+ if(!p||!stage.clientWidth)return;
+ if(root.children.length!==6){
+  const base=stage.getBoundingClientRect(),pos=e=>{const r=e.getBoundingClientRect();return{x:r.left-base.left,y:r.top-base.top,w:r.width,h:r.height,c:r.left-base.left+r.width/2,m:r.top-base.top+r.height/2,b:r.bottom-base.top,r:r.right-base.left}};
+  const cards=[...root.children].map(pos),channels=[...stage.querySelectorAll('.row')].map(pos),outNode=stage.querySelector('.foot b');
+  if(!outNode)return;
+  const out=pos(outNode),green='#63e6aa',blue='#76baff',fx=[p.ch1,p.ch2].includes('fx');let lines='';
+  const path=(points,color)=>{lines+='<polyline fill="none" stroke="'+color+'" stroke-width="2.3" stroke-linejoin="round" points="'+points.join(' ')+'"/>'};
+  if(cards.length){
+   for(const row of channels){
+    const mode=p['ch'+(channels.indexOf(row)+1)];
+    if(mode==='fx')path([[row.c,row.b],[row.c,row.b+12],[cards[0].c,row.b+12],[cards[0].c,cards[0].y]],green);
+   }
+   for(let i=0;i<cards.length-1;i++){
+    const from=cards[i],to=cards[i+1];
+    if(Math.abs(from.m-to.m)<from.h){path([[from.x,to.m],[to.r,to.m]],green)}
+    else {const y=(from.b+to.y)/2;path([[from.c,from.b],[from.c,y],[to.c,y],[to.c,to.y]],green)}
+   }
+   const last=cards[cards.length-1],y=(last.b+out.y)/2;
+   path([[last.c,last.b],[last.c,y],[out.c,y],[out.c,out.y]],fx?green:blue)
+  }else if(channels.length){
+   for(const row of channels)if(p['ch'+(channels.indexOf(row)+1)]==='fx')path([[row.c,row.b],[row.c,out.y-12],[out.c,out.y-12],[out.c,out.y]],green)
+  }
+  if(lines)stage.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" class="wires" width="100%" height="100%">'+lines+'</svg>');
+  return
+ }
  const base=stage.getBoundingClientRect(),pos=e=>{const a=e.getBoundingClientRect(),x=a.left-base.left-1,y=a.top-base.top-1;return {x,y,r:x+a.width,b:y+a.height,c:x+a.width/2,m:y+a.height/2}};
  const a=Array.from(root.children,pos),rows=Array.from(stage.querySelectorAll('.row'),pos),out=pos(stage.querySelector('.foot b'));
  const green='#63e6aa',blue='#76baff',gray='#515b69',fx=[p.ch1,p.ch2].includes('fx'),ink=fx?green:gray;

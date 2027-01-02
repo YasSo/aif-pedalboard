@@ -224,7 +224,7 @@ if [ -f "$factory_cab_ir" ]; then
         ln -s "$factory_cab_ir" "$cab_ir_dir/Modern UK 001.wav"
     fi
 fi
-for name in board.py start.py display.py bluetooth_control.py; do
+for name in board.py board_graph.py start.py display.py bluetooth_control.py; do
     sudo install -m 0644 "$repo_dir/src/aif_pedalboard/$name" "$lib_dir/$name"
 done
 sudo install -d -m 0755 /etc/wireplumber/wireplumber.conf.d
