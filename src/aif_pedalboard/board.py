@@ -1998,9 +1998,20 @@ function rack(p,editing){
  if(k==='unconfigured'){
   const box=el('div','');box.className='pedal';box.style.setProperty('--t','#8995a2');
   const picker=document.createElement('select');picker.setAttribute('aria-label','Choose FX type');picker.add(new Option('Choose type…',''));
-  const labels={wah:'WAH · ZynAlienWah',loop1:'Loop · Mono Loop 1',loop2:'Loop · Mono Loop 2',nam:'NAM',cab:'IR',reverb:'REV'};
+  const labels={wah:'WAH · ZynAlienWah',loop1:'Loop · Mono Loop 1',loop2:'Loop · Mono Loop 2',nam:'NAM · TooB Neural Amp Modeler',cab:'IR · TooB Cab IR',reverb:'REV · TooB Convolution Reverb'};
   for(const key of Object.keys(labels))if(!p.order.includes(key)&&(!key.startsWith('loop')||data.loopAvailability?.[key]))picker.add(new Option(labels[key],key));
-  picker.onchange=()=>{if(!picker.value)return;delete p.enabled.unconfigured;p.order[i]=picker.value;p.enabled[picker.value]=false;rack(p,true);scheduleBoardPreview()};
+  const special=new Set(['ZynAlienWah','TooB Cab IR','TooB Convolution Reverb (Stereo)','TooB Neural Amp Modeler']);
+  for(const name of Object.keys(data.plugins||{}).sort())if(!special.has(name))picker.add(new Option(name,'plugin:'+name));
+  picker.onchange=()=>{
+   if(!picker.value)return;
+   let key=picker.value;
+   if(key.startsWith('plugin:')){
+    const available=['wah','reverb','cab'].find(slot=>!p.order.includes(slot));
+    if(!available){$('hint').textContent='Remove or replace an FX slot before adding another plugin.';picker.value='';return}
+    key=available;p.fx??={wah:'ZynAlienWah',reverb:'TooB Convolution Reverb (Stereo)',cab:'TooB Cab IR'};p.fx[key]=picker.value.slice(7)
+   }
+   delete p.enabled.unconfigured;p.order[i]=key;p.enabled[key]=false;rack(p,true)
+  };
   box.append(el('strong','Unconfigured'),picker,btn('Remove',()=>{p.order.splice(i,1);delete p.enabled.unconfigured;rack(p,true)}));root.append(box);return
  }
  const box=el('div',''),on=p.enabled[k];box.className='pedal'+(on?' on':'');box.style.setProperty('--t',colors[k]);
@@ -2313,7 +2324,10 @@ async function openChannelMap(){
   const r=await fetch('/channel-map'),d=await r.json();if(!r.ok)throw Error(d.error||'Could not read AIF channels');
   $('channel-summary').textContent=(d.card?'ALSA '+d.card+' · ':'')+'Capture '+d.capture.length+' channels · Playback '+d.playback.length+' channels';
   const captureChoices=[['unused','Unused'],['input1','Input1'],['input2','Input2']],playbackChoices=[['unused','Unused'],['main_mono','Main Output (Mono)'],['main_left','Main Output (L)'],['main_right','Main Output (R)']];
-  for(let i=1;i<=4;i++){captureChoices.push([`loop${i}_return`,`Loop${i} RETURN (Mono)`]);playbackChoices.push([`loop${i}_send`,`Loop${i} SEND (Mono)`]);if(i<=3)for(const ch of ['l','r']){captureChoices.push([`loop${i}_return_${ch}`,`Loop${i} RETURN (${ch.toUpperCase()})`]);playbackChoices.push([`loop${i}_send_${ch}`,`Loop${i} SEND (${ch.toUpperCase()})`])}}
+  const inputCount=Math.max(1,Object.values(d.mapping.capture).filter(x=>x==='input1'||x==='input2').length),mainCount=Object.values(d.mapping.playback).includes('main_left')?2:1,loopCapacity=Math.max(0,Math.min(d.capture.length-inputCount,d.playback.length-mainCount));
+  const monoCount=Math.min(4,loopCapacity),stereoCount=Math.min(3,Math.max(0,loopCapacity-1));
+  for(let i=1;i<=monoCount;i++){captureChoices.push([`loop${i}_return`,`Loop${i} RETURN (Mono)`]);playbackChoices.push([`loop${i}_send`,`Loop${i} SEND (Mono)`])}
+  for(let i=1;i<=stereoCount;i++)for(const ch of ['l','r']){captureChoices.push([`loop${i}_return_${ch}`,`Loop${i} RETURN (${ch.toUpperCase()})`]);playbackChoices.push([`loop${i}_send_${ch}`,`Loop${i} SEND (${ch.toUpperCase()})`])}
   playbackChoices.push(['input1_bypass','Input1 Bypass'],['input2_bypass','Input2 Bypass'],['input_mix_bypass','Input1 + Input2 Bypass']);
   renderChannelChoices($('capture-map'),'capture',d.capture,d.mapping.capture,captureChoices);
   renderChannelChoices($('playback-map'),'playback',d.playback,d.mapping.playback,playbackChoices);
