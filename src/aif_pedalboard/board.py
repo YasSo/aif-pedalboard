@@ -519,18 +519,28 @@ def change(old,new):
         if remove(client,a.encode(),b.encode()):raise RuntimeError('Failed to disconnect: '+b)
     for a,b in sorted(new-old,key=lambda x:x[1] in sends):
         if add(client,a.encode(),b.encode()):raise RuntimeError('Failed to connect: '+b)
-    if graph()!=new:raise RuntimeError('Route verification failed')
+    deadline=time.monotonic()+.75
+    last_error=None
+    while time.monotonic()<deadline:
+        try:
+            if graph()==new:return
+        except RuntimeError as error:last_error=error
+        time.sleep(.02)
+    if last_error:raise RuntimeError('Route verification failed: '+str(last_error))
+    raise RuntimeError('Route verification failed: JACK connection graph did not settle')
 def set_loop_dsp(p):
     payload=''.join(f"{i} {p['loops'][f'loop{i}']['mode']} {p['loops'][f'loop{i}']['mix']:.6f} {int(p['loops'][f'loop{i}']['return_invert'])}\n" for i in (1,2)).encode()
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:sock.sendto(payload,('127.0.0.1',38865))
 def route(p):
     new=plan(p)
     old=graph()
+    previous=read(live)['preset'] if live.exists() else None
     set_loop_dsp(p)
     try:change(old,new)
     except Exception:
-        try:change(graph(),set())
-        finally:live.unlink(missing_ok=True)
+        try:change(graph(),old)
+        except Exception as rollback_error:print('AIFPB route rollback failed:',rollback_error,file=sys.stderr)
+        if previous:set_loop_dsp(previous)
         raise
 def preview_loops(values):
     if not isinstance(values,dict) or not values or set(values)-{'loop1','loop2'}:
@@ -852,21 +862,23 @@ def choose(pool,rows):
         pairs[slot]=(name+':In',name+':Out')
     configure(catalog)
 extra=set()
-def osc(i,value,method="set_active",fmt="i"):
+def osc(i,value,method="set_active",fmt="i",sock=None):
     def string(s):
         b=s.encode()
         return b+bytes(4-len(b)%4)
     msg=string('/Carla/%d/%s'%(int(i),method))+string(','+fmt)+struct.pack('>'+fmt,value)
-    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
-        sock.sendto(msg,('127.0.0.1',22752))
-def osc_parameter(plugin_id,parameter_id,value):
+    if sock:sock.sendto(msg,('127.0.0.1',22752))
+    else:
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:sock.sendto(msg,('127.0.0.1',22752))
+def osc_parameter(plugin_id,parameter_id,value,sock=None):
     def string(s):
         b=s.encode()
         return b+bytes(4-len(b)%4)
     msg=(string('/Carla/%d/set_parameter_value'%int(plugin_id))+string(',if')+
          struct.pack('>if',int(parameter_id),float(value)))
-    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
-        sock.sendto(msg,('127.0.0.1',22752))
+    if sock:sock.sendto(msg,('127.0.0.1',22752))
+    else:
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:sock.sendto(msg,('127.0.0.1',22752))
 def reverb_parameters(p):
     name=defaults['reverb']
     if name not in slots(p).values():return None
@@ -930,10 +942,11 @@ def switch_pool(p,pool,rows):
     if current==marker:return route(p)
     verify(pool)
     try:
+      with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as control:
         for key in types:
             for row in pool[key]:
-                if row['id'] not in active:osc(row['id'],0)
-        for i in active:osc(i,1)
+                if row['id'] not in active:osc(row['id'],0,sock=control)
+        for i in active:osc(i,1,sock=control)
         previous=current.get('wet',{}) if current.get('pid')==pool['pid'] else {}
         wet_defaults={str(plugin_id):base for _,(plugin_id,base) in pool['wet'].items()}
         starts={i:float(previous.get(i,wet_defaults[i])) for i in wet}
@@ -944,16 +957,16 @@ def switch_pool(p,pool,rows):
             ratio=step/steps
             for i,v in wet.items():
                 start=starts[i]
-                osc(int(i),start+(v-start)*ratio,'set_drywet','f')
+                osc(int(i),start+(v-start)*ratio,'set_drywet','f',control)
             for target_key,(value,integer) in params.items():
                 start=float(prior_params.get(target_key,[value,integer])[0])
                 if integer and step<steps:continue
                 target=value if integer else start+(value-start)*ratio
                 plugin_id,parameter_id=map(int,target_key.split(':'))
-                osc_parameter(plugin_id,parameter_id,target)
+                osc_parameter(plugin_id,parameter_id,target,control)
             for plugin_id,value in volumes.items():
                 start=float(prior_volumes.get(plugin_id,value))
-                osc(int(plugin_id),start+(value-start)*ratio,'set_volume','f')
+                osc(int(plugin_id),start+(value-start)*ratio,'set_volume','f',control)
             time.sleep(.005)
         set_loop_dsp(p)
         change(old,new)
@@ -2038,7 +2051,7 @@ function show(d){
  if(l){rack(l.preset,false);channels(l.preset,false)}
  $('count').textContent=Object.keys(d.bank).length; $('bank').replaceChildren();
  for(const [n,p] of Object.entries(d.bank)){
- let b=btn('',()=>{side.classList.remove('open');post({op:'select',n:+n})}),num=document.createElement('b');num.textContent=n.padStart(2,'0');
+ let b=btn('',()=>post({op:'select',n:+n})),num=document.createElement('b');num.textContent=n.padStart(2,'0');
  b.append(num,el('span',p.name),el('small',modes[p.ch1]+' / '+modes[p.ch2]));if(l?.n===+n)b.className='active';$('bank').append(b)}
  $('bank').scrollTop=scroll;if(old!==l?.n)requestAnimationFrame(focusPreset)
 }
@@ -2049,7 +2062,7 @@ function renderFxMonitor(items){
   const v=item.values||{},card=document.createElement('div');card.className='fx-monitor-card';
   if(item.uri==='http://two-play.com/plugins/toob-tuner'){
    const midi=Number(v.FREQ),title=document.createElement('b'),value=document.createElement('span');title.textContent='TUNER';
-   if(Number.isFinite(midi)&&midi>=0){const nearest=Math.round(midi),names=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'],note=names[(nearest%12+12)%12],octave=Math.floor(nearest/12)-1,cents=Math.round((midi-nearest)*100),hz=440*Math.pow(2,(midi-69)/12);value.textContent=note+octave+'  '+(cents>0?'+':'')+cents+'¢  '+hz.toFixed(1)+' Hz'}else value.textContent='No signal';
+   if(Number.isFinite(midi)&&midi>=0){const nearest=Math.round(midi),names=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'],note=names[(nearest%12+12)%12],octave=Math.floor(nearest/12)-1,cents=Math.round((midi-nearest)*100),hz=440*Math.pow(2,(midi-69)/12);value.textContent=note+octave+'  '+(cents>0?'+':'')+cents+'  '+hz.toFixed(1)+' Hz'}else value.textContent='No signal';
    card.append(title,value)
   }else{
    const title=document.createElement('b'),value=document.createElement('span');
@@ -2201,16 +2214,18 @@ async function refresh(){
  try{const r=await fetch('/status');const d=await r.json();if(t===tick&&!busy)show(d)}
  catch{$('conn').textContent='OFFLINE'}
 }
+let queuedPreset=null;
 async function post(x){
- if(busy)return;busy=true;++tick;$('hint').textContent='Applying…';
+ if(busy){if(x.op==='select')queuedPreset=x;return}
+ busy=true;++tick;$('hint').textContent='';const applyingTimer=setTimeout(()=>{if(busy)$('hint').textContent='Applying…'},140);
  try{
  if(x.op==='save'){await flushPedalPreview();await flushBoardPreview()}
  const r=await fetch('/apply',{method:'POST',headers:{'X-AIFPB':'1','Content-Type':'application/json'},body:JSON.stringify(x)});
  const d=await r.json();if(!r.ok)throw Error(d.error||'Communication error');
  if(x.op==='save'){pedalPreviewOriginal.clear();boardPreviewTouched=false}
- show(d);$('hint').textContent='';if(x.op==='save')back()
+ show(d);$('hint').textContent='';if(x.op==='save')back();if(x.op==='select')side.classList.remove('open')
  }catch(e){$('hint').textContent=e.message}
- finally{busy=false;refresh()}
+ finally{clearTimeout(applyingTimer);busy=false;const pending=queuedPreset;queuedPreset=null;if(pending)post(pending);else refresh()}
 }
 $('edit').onclick=beginEdit;
 async function loadFxChoices(){
