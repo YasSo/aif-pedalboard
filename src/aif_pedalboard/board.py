@@ -1219,7 +1219,7 @@ def carla_monitor_packet(packet):
     global fx_monitor_revision
     try:
         address,offset=osc_read_string(packet,0);tags,offset=osc_read_string(packet,offset)
-        if address!='/ctrl/cb' or tags!=',iiiiifs' or len(packet)<offset+24:return
+        if not address.endswith('/ctrl/cb') or tags!=',iiiiifs' or len(packet)<offset+24:return
         action,plugin_id,param_index,value2,value3,value=struct.unpack_from('>iiiii f'.replace(' ',''),packet,offset)
         if action!=CARLA_OSC_CALLBACK:return
         uris=carla_plugin_uris()
@@ -1268,9 +1268,9 @@ def carla_monitor():
         if time.monotonic()-last_register>2:
             try:
                 message=osc_string('/register')+osc_string(',s')
-                udp.sendto(message+osc_string('osc.udp://127.0.0.1:22753/'),('127.0.0.1',22752))
+                udp.sendto(message+osc_string('osc.udp://127.0.0.1:22753/AIFPB'),('127.0.0.1',22752))
                 with socket.create_connection(('127.0.0.1',22752),timeout=1) as client:
-                    packet=message+osc_string('osc.tcp://127.0.0.1:22753/')
+                    packet=message+osc_string('osc.tcp://127.0.0.1:22753/AIFPB')
                     client.sendall(struct.pack('>I',len(packet))+packet)
             except OSError:pass
             last_register=time.monotonic()
@@ -2029,6 +2029,7 @@ function show(d){
 }
 function renderFxMonitor(items){
  const root=$('fx-monitor');root.replaceChildren();
+ if(!Object.keys(items).length){const card=document.createElement('div'),title=document.createElement('b'),value=document.createElement('span');card.className='fx-monitor-card';title.textContent='FX MONITOR';value.textContent='Waiting for Carla tuner / looper data';card.append(title,value);root.append(card)}
  for(const item of Object.values(items)){
   const v=item.values||{},card=document.createElement('div');card.className='fx-monitor-card';
   if(item.uri==='http://two-play.com/plugins/toob-tuner'){
@@ -2046,7 +2047,7 @@ function renderFxMonitor(items){
   }
   root.append(card)
  }
- root.hidden=!root.childElementCount
+ root.hidden=false
 }
 function stepPreset(delta){
  const nums=Object.keys(data?.bank||{}).map(Number).sort((a,b)=>a-b);if(nums.length<2||!data?.live)return;
