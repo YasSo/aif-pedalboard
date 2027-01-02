@@ -162,8 +162,10 @@ def init():
         try:os.fsync(dfd)
         finally:os.close(dfd)
     load_bank()
-CAPTURE_ROLES=('unused','input1','input2','loop1_return','loop2_return')
-PLAYBACK_ROLES=('unused','main_mono','main_left','main_right','loop1_send','loop2_send','input1_bypass','input2_bypass','input_mix_bypass')
+def capture_roles():
+    return ('unused','input1','input2',*(f'loop{i}_return' for i in range(1,5)),*(f'loop{i}_return_{ch}' for i in range(1,4) for ch in ('l','r')))
+def playback_roles():
+    return ('unused','main_mono','main_left','main_right',*(f'loop{i}_send' for i in range(1,5)),*(f'loop{i}_send_{ch}' for i in range(1,4) for ch in ('l','r')),'input1_bypass','input2_bypass','input_mix_bypass')
 def default_channel_map(captures,playbacks):
     capture={str(n):'unused' for n in captures}
     playback={str(n):'unused' for n in playbacks}
@@ -191,7 +193,7 @@ def load_channel_map():
     if value['capture'] and all(k in ('input1','input2','loop1_return','loop2_return') for k in value['capture']):
         value={'capture':{str(n):role for role,n in value['capture'].items()},'playback':{str(n):role for role,n in value['playback'].items()},'card':value.get('card')}
         save(channel_map_file,value)
-    for direction,roles in (('capture',CAPTURE_ROLES),('playback',PLAYBACK_ROLES)):
+    for direction,roles in (('capture',capture_roles()),('playback',playback_roles())):
         if any(not isinstance(k,str) or not k.isdigit() or not 1<=int(k)<=64 or role not in roles for k,role in value[direction].items()):
             raise ValueError('AIF channel mapping file is invalid')
         assigned=[role for role in value[direction].values() if role!='unused']
@@ -277,7 +279,7 @@ def save_channel_map(value):
     if not isinstance(value,dict) or set(value)!={'capture','playback'} or any(not isinstance(value[k],dict) for k in value):
         raise ValueError('Invalid AIF channel mapping')
     info=channel_map_state();mapping={'capture':{},'playback':{}}
-    for direction,roles in (('capture',CAPTURE_ROLES),('playback',PLAYBACK_ROLES)):
+    for direction,roles in (('capture',capture_roles()),('playback',playback_roles())):
         if set(value[direction])!={str(n) for n in info[direction]}:raise ValueError('Assignments must include every detected channel')
         for channel,role in value[direction].items():
             if type(role) is not str or role not in roles:raise ValueError('Invalid AIF channel role')
@@ -287,9 +289,13 @@ def save_channel_map(value):
     if 'input1' not in mapping['capture'].values():raise ValueError('Assign a capture channel to Input1')
     main_roles={role for role in mapping['playback'].values() if role in ('main_mono','main_left','main_right')}
     if main_roles not in ({'main_mono'},{'main_left','main_right'}):raise ValueError('Assign Main Output (Mono) or both Main Output (L) and (R)')
-    for loop in ('loop1','loop2'):
-        send=f'{loop}_send';ret=f'{loop}_return'
-        if (send in mapping['playback'].values()) != (ret in mapping['capture'].values()):raise ValueError(f'{loop.title()} SEND and RETURN must be assigned as a pair')
+    for i in range(1,5):
+        send=f'loop{i}_send';ret=f'loop{i}_return'
+        send_stereo={f'{send}_{ch}' in mapping['playback'].values() for ch in ('l','r')}
+        ret_stereo={f'{ret}_{ch}' in mapping['capture'].values() for ch in ('l','r')}
+        mono_send=send in mapping['playback'].values();mono_return=ret in mapping['capture'].values()
+        if mono_send!=mono_return or send_stereo!=ret_stereo or (any(send_stereo) and not all(send_stereo)) or (any(ret_stereo) and not all(ret_stereo)) or (mono_send and any(send_stereo)):
+            raise ValueError(f'Loop{i} SEND and RETURN must use matching Mono or Stereo assignments')
     mapping['card']=info['card']
     changed=mapping!=channel_map
     save(channel_map_file,mapping)
@@ -1753,7 +1759,7 @@ aside header{min-height:68px;color:#dae1ea}#count{color:#91a0b2}
 <dialog id="pedal"><header><span id="pedaltitle"></span><div class="bar"><button id="pedal-back">Back</button><button id="pedal-save" class="go">Save and apply</button><button id="pedal-done">Done</button></div></header><small id="pedalhelp"></small><div id="controls"></div></dialog>
 <script>
 const $=id=>document.getElementById(id), names={wah:'FX1',loop1:'Loop1 CH3',loop2:'Loop2 CH4',nam:'NAM',cab:'FX2',reverb:'FX3'},colors={wah:'#e2baff',loop1:'#ffbd7e',loop2:'#ffbd7e',nam:'#79e5c2',cab:'#98c6ff',reverb:'#a7b4ff'};
-function elementTitle(k,p){const i=p.order.indexOf(k);return i<0?'FX':`FX${i+1}`}
+function elementTitle(k,p){if(k==='loop1'||k==='loop2')return k==='loop1'?'LOOP':'LOOP';if(k==='nam')return 'NAM';if(k==='cab')return 'IR';if(k==='reverb')return 'REV';return ({wah:'WAH'})[k]||p.fx?.[k]||'FX'}
 function elementKind(k,p){if(k==='loop1'||k==='loop2')return 'External Loop';if(k==='nam')return 'TooB Neural Amp Modeler';if(k==='cab')return 'TooB Cab IR';return p.fx?.[k]||'Effect'}
 let data,draft,snapshot,busy=false,tick=0,events,loopPreviewTimer,loopPreviewQueue=Promise.resolve(),pedalPreviewTimer,pedalPreviewQueue=Promise.resolve(),pedalPreviewOriginal=new Map(),pedalPreviewPending=new Map(),boardPreviewTimer,boardPreviewQueue=Promise.resolve(),boardPreviewPending=null,boardPreviewTouched=false,compareBypassKey=null,editorBaseline='',lastCopySource='',standalonePedal=false,pedalOpenToken=0;
 function press(b,fn){
@@ -1989,6 +1995,14 @@ function buses(p){
 function rack(p,editing){
  const root=$(editing?'editrack':'rack');root.replaceChildren();
  p.order.forEach((k,i)=>{
+ if(k==='unconfigured'){
+  const box=el('div','');box.className='pedal';box.style.setProperty('--t','#8995a2');
+  const picker=document.createElement('select');picker.setAttribute('aria-label','Choose FX type');picker.add(new Option('Choose type…',''));
+  const labels={wah:'WAH · ZynAlienWah',loop1:'Loop · Mono Loop 1',loop2:'Loop · Mono Loop 2',nam:'NAM',cab:'IR',reverb:'REV'};
+  for(const key of Object.keys(labels))if(!p.order.includes(key)&&(!key.startsWith('loop')||data.loopAvailability?.[key]))picker.add(new Option(labels[key],key));
+  picker.onchange=()=>{if(!picker.value)return;delete p.enabled.unconfigured;p.order[i]=picker.value;p.enabled[picker.value]=false;rack(p,true);scheduleBoardPreview()};
+  box.append(el('strong','Unconfigured'),picker,btn('Remove',()=>{p.order.splice(i,1);delete p.enabled.unconfigured;rack(p,true)}));root.append(box);return
+ }
  const box=el('div',''),on=p.enabled[k];box.className='pedal'+(on?' on':'');box.style.setProperty('--t',colors[k]);
  box.style.gridColumn=3-i%3;box.style.gridRow=1+Math.floor(i/3);
  const label=({cab:'TooB Cab IR',wah:'ZynAlienWah',reverb:'TooB Convolution Reverb (Stereo)',...p.fx})[k];
@@ -2040,18 +2054,11 @@ function rack(p,editing){
  if(root.nextElementSibling?.classList.contains('element-tools'))root.nextElementSibling.remove();
  if(editing){
   const tools=document.createElement('div');tools.className='element-tools';
-  const pick=document.createElement('select');pick.setAttribute('aria-label','Add FX type');
-  pick.add(new Option('Add FX type…',''));
-  const labels={wah:'ZynAlienWah',loop1:'External Loop · Loop1',loop2:'External Loop · Loop2',nam:'TooB Neural Amp Modeler',cab:'TooB Cab IR',reverb:'TooB Convolution Reverb'};
-  for(const key of Object.keys(names))if(!p.order.includes(key)&&(!key.startsWith('loop')||data.loopAvailability?.[key]))pick.add(new Option(labels[key],key));
   const add=btn('Add',()=>{
-   const key=pick.value;if(!key)return;
    if(p.order.length>=6){$('hint').textContent='A pedalboard can contain up to six elements.';return}
-   p.order.push(key);p.enabled[key]=false;
-   rack(p,true);scheduleBoardPreview()
+   p.order.push('unconfigured');p.enabled.unconfigured=false;rack(p,true)
   });
-  add.disabled=pick.options.length<2||p.order.length>=6;
-  tools.append(pick,add);root.after(tools)
+  add.disabled=p.order.length>=6;tools.append(add);root.after(tools)
  }
  schedule()
 }
@@ -2305,8 +2312,11 @@ async function openChannelMap(){
  try{
   const r=await fetch('/channel-map'),d=await r.json();if(!r.ok)throw Error(d.error||'Could not read AIF channels');
   $('channel-summary').textContent=(d.card?'ALSA '+d.card+' · ':'')+'Capture '+d.capture.length+' channels · Playback '+d.playback.length+' channels';
-  renderChannelChoices($('capture-map'),'capture',d.capture,d.mapping.capture,[['unused','Unused'],['input1','Input1'],['input2','Input2'],['loop1_return','Loop1 RETURN (Mono)'],['loop2_return','Loop2 RETURN (Mono)']]);
-  renderChannelChoices($('playback-map'),'playback',d.playback,d.mapping.playback,[['unused','Unused'],['main_mono','Main Output (Mono)'],['main_left','Main Output (L)'],['main_right','Main Output (R)'],['loop1_send','Loop1 SEND (Mono)'],['loop2_send','Loop2 SEND (Mono)'],['input1_bypass','Input1 Bypass'],['input2_bypass','Input2 Bypass'],['input_mix_bypass','Input1 + Input2 Bypass']]);
+  const captureChoices=[['unused','Unused'],['input1','Input1'],['input2','Input2']],playbackChoices=[['unused','Unused'],['main_mono','Main Output (Mono)'],['main_left','Main Output (L)'],['main_right','Main Output (R)']];
+  for(let i=1;i<=4;i++){captureChoices.push([`loop${i}_return`,`Loop${i} RETURN (Mono)`]);playbackChoices.push([`loop${i}_send`,`Loop${i} SEND (Mono)`]);if(i<=3)for(const ch of ['l','r']){captureChoices.push([`loop${i}_return_${ch}`,`Loop${i} RETURN (${ch.toUpperCase()})`]);playbackChoices.push([`loop${i}_send_${ch}`,`Loop${i} SEND (${ch.toUpperCase()})`])}}
+  playbackChoices.push(['input1_bypass','Input1 Bypass'],['input2_bypass','Input2 Bypass'],['input_mix_bypass','Input1 + Input2 Bypass']);
+  renderChannelChoices($('capture-map'),'capture',d.capture,d.mapping.capture,captureChoices);
+  renderChannelChoices($('playback-map'),'playback',d.playback,d.mapping.playback,playbackChoices);
   $('save-channel-map').disabled=!d.capture.length||!d.playback.length;
  }catch(e){$('channel-summary').textContent='AIF channel detection failed';$('channel-msg').textContent=e.message}
 }
@@ -2628,6 +2638,7 @@ function restoreLoopPreview(){
 function back(){compareBypassKey=null;restoreLoopPreview();restoreBoardPreview();restorePedalPreview();standalonePedal=false;draft=null;schedule();$('play').hidden=false;$('editor').hidden=true}
 function saveDraft(direct=false){
  const n=direct?Number(data?.live?.n):+$('num').value;
+ if(draft){draft.order=draft.order.filter(k=>k!=='unconfigured');delete draft.enabled.unconfigured}
  if(!draft||!Number.isInteger(n)||n<1||n>128||(!direct&&!$('name').value.trim()))return alert('Preset number must be 1–128 and a name is required');
  if(!direct&&snapshot[n]&&!confirm('#'+n+' '+snapshot[n].name+'  will be overwritten. Apply this preset?'))return;
  if(!direct){draft.name=$('name').value.trim();Object.assign(draft,{model:$('model').value,ir:$('ir').value,revIR:$('revIR').value})}
