@@ -842,6 +842,11 @@ def generate(sel):
                     link=folder/value
                     if not link.exists():link.symlink_to(srcfile)
                     if link.resolve()!=srcfile:raise ValueError('Unexpected file: '+value)
+                    # Carla can keep resolving a relative LV2 state path against the
+                    # canonical plugin folder after an instance is renamed. Store the
+                    # asset target directly on preloaded clones so NAM and IR instances
+                    # cannot silently open the base plugin's file instead.
+                    data.find('Value').text=str(srcfile)
             except (ValueError,OSError) as e:
                 print('skip',n,key,e);continue
             if any(e.findtext('Info/Name')==alias for e in plugins):raise ValueError(alias)
@@ -944,6 +949,7 @@ def generated_assets_match(sel,pool):
         if custom is None:return False
         value=custom.findtext('Value','')
         if not value:return False
+        if rows[key]['name'].startswith('AIFPB') and not Path(value).is_absolute():return False
         target=Path(value).expanduser() if Path(value).is_absolute() else dirs[key]/value
         try:
             if target.resolve(strict=True)!=Path(expected).expanduser().resolve(strict=True):return False
@@ -1708,6 +1714,29 @@ function btn(text,fn){const b=document.createElement('button');b.textContent=tex
 function pedalName(k){
  return ({nam:'TooB Neural Amp Modeler',cab:'TooB Cab IR',...draft.fx})[k]
 }
+function standaloneDraft(){
+ if(!data?.live)return false;
+ snapshot=data.bank;draft=JSON.parse(JSON.stringify(data.live.preset));
+ draft.fx??={wah:'ZynAlienWah',reverb:'TooB Convolution Reverb (Stereo)'};draft.fx.cab??='TooB Cab IR';
+ return true
+}
+async function beginStandalonePedal(){try{await loadAssets()}catch{alert('Could not load the file list');return false}return standaloneDraft()}
+function pedalPicker(key){
+ if(!standalonePedal)return $(key).cloneNode(true);
+ const select=document.createElement('select');let current='';
+ if(['model','ir','revIR'].includes(key)){
+  current=draft[key]||(key==='model'?data.project?.model?.path:'')||'';
+  if(key!=='model')select.add(new Option(data.project?.[key]?.label||'Not selected',''));
+  for(const [path,label] of Object.entries(assets[key]||{}).sort((a,b)=>a[1].localeCompare(b[1])))select.add(new Option(label,path));
+  if(current&&!assets[key]?.[current])select.add(new Option('Missing: '+current,current));
+ }else{
+  const slot={fx1:'wah',fx2:'cab',fx3:'reverb'}[key];current=draft.fx[slot]||'';
+  const choices={...data.plugins};if(key==='fx2')choices['TooB Cab IR']=[['In'],['Out']];
+  for(const [name,[inputs,outputs]] of Object.entries(choices))select.add(new Option(`${name} (${inputs.length}→${outputs.length})`,name));
+  if(current&&!Object.prototype.hasOwnProperty.call(choices,current))select.add(new Option('Not loaded · '+current,current));
+ }
+ select.value=current;return select
+}
 function folders(sel){
  const box=el('select','');box.setAttribute('aria-label','NAM folder');
  box.style.cssText='width:100%;max-width:320px';
@@ -1811,26 +1840,26 @@ function openPedal(k){
   if(!modal.open)modal.showModal();return
  }
  const key=({nam:'model',cab:'fx2',wah:'fx1',reverb:'fx3'})[k];
- const picker=$(key).cloneNode(true);
- if(k==='nam'&&$(key).allOptions){
+ const picker=pedalPicker(key);
+ if(k==='nam'&&!standalonePedal&&$(key).allOptions){
  const master=$(key),previous=master.value;
  master.replaceChildren(...master.allOptions);master.value=previous;
  $('namfolder').querySelector('select').value='*';
  picker.replaceChildren(...master.allOptions.map(o=>o.cloneNode(true)))
  }
- picker.removeAttribute('id');picker.value=$(key).value;
+ picker.removeAttribute('id');picker.value=standalonePedal?(k==='nam'?draft.model:draft.fx[k]):$(key).value;
  picker.style.maxWidth='100%';picker.style.width='100%';
- picker.onchange=()=>{$(key).value=picker.value;$(key).dispatchEvent(new Event('change'));openPedal(k)};
+ picker.onchange=()=>{if(standalonePedal){if(k==='nam')draft.model=picker.value;else draft.fx[k]=picker.value;scheduleBoardPreview()}else{$(key).value=picker.value;$(key).dispatchEvent(new Event('change'))}openPedal(k)};
  if(k==='nam')body.append(folders(picker));
  body.append(picker);
  if(name==='TooB Cab IR'){
- const ir=$('ir').cloneNode(true);ir.removeAttribute('id');ir.value=$('ir').value;
- ir.style.width='100%';ir.onchange=()=>{$('ir').value=draft.ir=ir.value};
+ const ir=pedalPicker('ir');ir.removeAttribute('id');ir.value=draft.ir||'';
+ ir.style.width='100%';ir.onchange=()=>{if(standalonePedal){draft.ir=ir.value;scheduleBoardPreview()}else $('ir').value=draft.ir=ir.value};
  body.append('Cab IR',ir)
  }
  if(name==='TooB Convolution Reverb (Stereo)'){
- const ir=$('revIR').cloneNode(true);ir.removeAttribute('id');ir.hidden=false;ir.value=$('revIR').value;
- ir.style.width='100%';ir.onchange=()=>{$('revIR').value=draft.revIR=ir.value};
+ const ir=pedalPicker('revIR');ir.removeAttribute('id');ir.hidden=false;ir.value=draft.revIR||'';
+ ir.style.width='100%';ir.onchange=()=>{if(standalonePedal){draft.revIR=ir.value;scheduleBoardPreview()}else $('revIR').value=draft.revIR=ir.value};
  body.append('Reverb IR',ir)
  }
  const val=draft.knobs?.[name]||{};
@@ -1927,7 +1956,7 @@ function rack(p,editing){
  if(editing)b.onclick=()=>{p.enabled[k]=!on;rack(p,true);scheduleBoardPreview()};
  else press(b,()=>switcher(k,!on));
  box.append(b);
- const gear=btn('⚙︎',async()=>{if(!editing){standalonePedal=true;if(!(await beginEdit(false))){standalonePedal=false;return}}else standalonePedal=false;openPedal(k)});
+ const gear=btn('⚙︎',async()=>{if(!editing){standalonePedal=true;if(!(await beginStandalonePedal())){standalonePedal=false;return}}else standalonePedal=false;openPedal(k)});
  gear.setAttribute('aria-label',names[k]+' settings');gear.className='settings';box.append(gear)
  if(editing&&i<5){
  const ar=el('div','');ar.className='ar';
@@ -2406,7 +2435,7 @@ function flushPedalPreview(){
 }
 function schedulePedalPreview(plugin,key,value,base){
  const active=data?.live;if(!active)return;
- const fx={wah:'ZynAlienWah',cab:'TooB Cab IR',reverb:'TooB Convolution Reverb (Stereo)',nam:'TooB Neural Amp Modeler',...(active.preset.fx||{})};
+ const fx={wah:'ZynAlienWah',cab:'TooB Cab IR',reverb:'TooB Convolution Reverb (Stereo)',nam:'TooB Neural Amp Modeler',...(active.preset.fx||{}),...(draft?.fx||{})};
  if(!Object.values(fx).includes(plugin))return;
  const id=plugin+'\0'+key;
  if(!pedalPreviewOriginal.has(id))pedalPreviewOriginal.set(id,{n:active.n,stamp:active.stamp,plugin,key,value:active.preset.knobs?.[plugin]?.[key]??base});
@@ -2448,8 +2477,7 @@ function saveDraft(direct=false){
  const n=direct?Number(data?.live?.n):+$('num').value;
  if(!draft||!Number.isInteger(n)||n<1||n>128||(!direct&&!$('name').value.trim()))return alert('Preset number must be 1–128 and a name is required');
  if(!direct&&snapshot[n]&&!confirm('#'+n+' '+snapshot[n].name+'  will be overwritten. Apply this preset?'))return;
- if(!direct)draft.name=$('name').value.trim();
- Object.assign(draft,{model:$('model').value,ir:$('ir').value,revIR:$('revIR').value});
+ if(!direct){draft.name=$('name').value.trim();Object.assign(draft,{model:$('model').value,ir:$('ir').value,revIR:$('revIR').value})}
  return post({op:'save',n,before:snapshot[n]||null,preset:draft});
 }
 $('cancel').onclick=$('cancel-top').onclick=back;
